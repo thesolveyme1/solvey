@@ -931,6 +931,7 @@ a:hover {
 }
 
 .module-card-media {
+    position: relative;
     width: 100%;
     aspect-ratio: 16 / 9;
     background-color: var(--option);
@@ -942,7 +943,37 @@ a:hover {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    object-position: center;
     display: block;
+}
+
+.module-card-cover-scrim {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+        to top,
+        #0b0e14 0%,
+        rgba(11, 14, 20, 0.99) 33%,
+        rgba(11, 14, 20, 0.86) 44%,
+        rgba(11, 14, 20, 0.32) 58%,
+        rgba(11, 14, 20, 0) 72%
+    );
+}
+
+.module-card-cover-title {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 12px;
+    z-index: 1;
+    color: #ffffff;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+    pointer-events: none;
 }
 
 .module-card-body {
@@ -2573,6 +2604,46 @@ a:hover {
     max-width: 900px;
     margin: 0 auto;
     min-width: 0;
+}
+
+.mistake-badges-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.mistake-fixed-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border: 1px solid var(--correct);
+    border-radius: 999px;
+    background-color: var(--correct-bg);
+    color: var(--correct-text);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.mistake-fixed-badge .q-icon {
+    width: 14px;
+    height: 14px;
+}
+
+.mistake-card-actions {
+    margin-top: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.mistake-retry-btn {
+    min-height: 36px;
+    padding: 6px 14px;
+    font-size: 13.5px;
 }
 
 .mistakes-empty-card {
