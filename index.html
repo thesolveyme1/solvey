@@ -117,11 +117,58 @@
                 </div>
             </section>
 
+            <section class="study-tracker-card" id="study-tracker-card" aria-label="Study tracking">
+                <div class="tracker-grid">
+                    <div class="tracker-cell">
+                        <div class="tracker-cell-top">
+                            <span class="tracker-label">Daily goal</span>
+                            <button type="button" class="text-link tracker-edit-btn" id="tracker-goal-edit-btn">Set</button>
+                        </div>
+                        <div class="tracker-value tabular" id="tracker-goal-text">0 / 30</div>
+                        <div class="progress-line" style="margin-top: 6px;">
+                            <div class="progress-line-fill" id="tracker-goal-bar"></div>
+                        </div>
+                        <div class="tracker-inline-editor" id="tracker-goal-editor" style="display: none;">
+                            <label class="sr-only" for="tracker-goal-input">Daily question goal</label>
+                            <input type="number" id="tracker-goal-input" class="flat-input tabular tracker-mini-input" min="1" max="500" value="30">
+                            <button type="button" class="flat-btn tracker-mini-btn" id="tracker-goal-save-btn">Save</button>
+                        </div>
+                    </div>
+
+                    <div class="tracker-cell">
+                        <div class="tracker-cell-top">
+                            <span class="tracker-label">Streak</span>
+                        </div>
+                        <div class="tracker-value tabular" id="tracker-streak-value">0 days</div>
+                        <div class="tracker-sub" id="tracker-streak-sub">Solve 1 question today</div>
+                    </div>
+
+                    <div class="tracker-cell">
+                        <div class="tracker-cell-top">
+                            <span class="tracker-label">Exam countdown</span>
+                            <button type="button" class="text-link tracker-edit-btn" id="tracker-exam-edit-btn">Set date</button>
+                        </div>
+                        <div class="tracker-value tabular" id="tracker-exam-value">No date set</div>
+                        <div class="tracker-sub tabular" id="tracker-exam-sub">Set your exam date for daily target</div>
+                        <div class="tracker-inline-editor" id="tracker-exam-editor" style="display: none;">
+                            <label class="sr-only" for="tracker-exam-input">Exam date</label>
+                            <input type="date" id="tracker-exam-input" class="flat-input tracker-mini-input">
+                            <button type="button" class="text-link tracker-mini-clear" id="tracker-exam-clear-btn">Clear</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="tracker-weak-row" id="tracker-weak-row" style="display: none;">
+                    <span class="tracker-weak-info" id="home-weak-sub"></span>
+                    <button type="button" class="flat-btn" id="home-weak-btn">Practice my weak lessons</button>
+                </div>
+            </section>
+
             <section class="unfinished-strip" id="unfinished-strip" style="display: none;">
                 <div id="unfinished-list"></div>
             </section>
 
-            <div class="subjects-table" id="subject-table"></div>
+            <div class="subjects-grid" id="subject-table"></div>
             <p class="status-note" id="home-status"></p>
         </main>
 
@@ -272,10 +319,16 @@
 
             <div class="question-desk">
                 <div class="qmap-drawer" id="qmap-drawer">
+                    <div class="qmap-legend" id="qmap-legend" aria-label="Question map legend">
+                        <span class="qmap-legend-item"><span class="qmap-dot is-correct"></span>Correct</span>
+                        <span class="qmap-legend-item"><span class="qmap-dot is-wrong"></span>Wrong</span>
+                        <span class="qmap-legend-item"><span class="qmap-dot is-flagged"></span>Flagged</span>
+                        <span class="qmap-legend-item"><span class="qmap-dot is-unanswered"></span>Unanswered</span>
+                    </div>
                     <div class="qmap-grid" id="qmap-grid"></div>
                 </div>
 
-                <article class="question-card">
+                <article class="question-card" id="question-card">
                     <span class="sr-only" id="q-answer-live" aria-live="polite"></span>
                     <div id="question-fade" class="fade-target">
                         <div class="question-meta-row">
@@ -285,12 +338,21 @@
 
                         <h2 class="question-stem" id="q-stem"></h2>
                         <div class="question-media" id="q-media" style="display: none;">
-                            <img id="q-img" src="" alt="Question figure">
+                            <img id="q-img" src="" alt="Question figure" tabindex="0" role="button" aria-label="Zoom question image">
+                            <span class="q-media-hint">Tap image to zoom</span>
                         </div>
 
                         <ul class="options-list" id="q-options-list"></ul>
 
+                        <div class="q-strike-indicator" id="q-strike-indicator" style="display: none;" role="status">
+                            Strike mode active — press 1–4 / A–D or tap an option (S or Esc to exit)
+                        </div>
+
                         <div class="tools-row">
+                            <button type="button" class="text-link" id="tool-review-btn">
+                                <svg class="q-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 4h11l-2.5 4.5L16 13H5"></path></svg>
+                                <span id="tool-review-label">Mark for review</span>
+                            </button>
                             <button type="button" class="text-link" id="tool-fav-btn">
                                 <svg class="q-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4V4z"></path></svg>
                                 <span id="tool-fav-label">Favorite</span>
@@ -300,7 +362,7 @@
                                 <span id="tool-note-label">Note</span>
                             </button>
                             <button type="button" class="text-link" id="tool-report-btn">
-                                <svg class="q-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 5h11l-2 4 2 4H5"></path></svg>
+                                <svg class="q-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v4M12 16h.01"></path></svg>
                                 <span>Report</span>
                             </button>
                         </div>
@@ -342,6 +404,7 @@
                                 <svg class="q-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
                             </button>
                         </div>
+                        <p class="q-shortcuts-hint" aria-hidden="true">Shortcuts: 1–4 / A–D pick · S strike · F favorite · M review · Enter / Space next</p>
                     </div>
                 </article>
             </div>
@@ -415,9 +478,51 @@
                 <h1 class="setup-title" style="margin: 0;">Personal statistics</h1>
             </div>
             <div class="results-stats-row tabular" id="stats-summary-row"></div>
-            <h2 class="section-heading-sm" style="margin-top: 24px;">Progress by subject</h2>
+
+            <div class="home-controls" style="margin-top: 24px; margin-bottom: 8px;">
+                <h2 class="section-heading-sm" style="margin: 0;">Weakest lessons</h2>
+                <button type="button" class="flat-btn is-primary" id="stats-weak-btn" style="display: none;">Practice my weak lessons</button>
+            </div>
+            <div class="stack-list" id="stats-weak-list"></div>
+            <p class="status-note" id="stats-weak-empty"></p>
+
+            <h2 class="section-heading-sm" style="margin-top: 24px;">Progress by subject &amp; lesson</h2>
             <div class="stack-list" id="stats-subject-list"></div>
         </section>
+    </div>
+
+    <!-- Finish Confirmation Modal -->
+    <div class="solvey-modal-backdrop" id="finish-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="finish-confirm-title" hidden>
+        <div class="solvey-modal-card">
+            <h2 class="solvey-modal-title" id="finish-confirm-title">Finish session?</h2>
+            <p class="solvey-modal-sub" id="finish-confirm-summary"></p>
+            <div class="finish-confirm-counts tabular">
+                <div class="finish-count-box">
+                    <span class="finish-count-label">Unanswered</span>
+                    <strong class="finish-count-num" id="finish-unanswered-count">0</strong>
+                </div>
+                <div class="finish-count-box">
+                    <span class="finish-count-label">Flagged for review</span>
+                    <strong class="finish-count-num is-flag" id="finish-flagged-count">0</strong>
+                </div>
+            </div>
+            <div class="solvey-modal-actions">
+                <button type="button" class="text-link is-accent" id="finish-jump-flagged-btn" style="display: none; margin-inline-end: auto;">Jump to flagged</button>
+                <button type="button" class="flat-btn" id="finish-cancel-btn">Keep solving</button>
+                <button type="button" class="flat-btn is-primary" id="finish-confirm-btn">Finish session</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Image Zoom Lightbox Modal -->
+    <div class="solvey-zoom-backdrop" id="img-zoom-modal" role="dialog" aria-modal="true" aria-label="Zoomed question image" hidden>
+        <button type="button" class="solvey-zoom-close" id="img-zoom-close-btn" aria-label="Close image zoom">
+            <svg class="q-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+        </button>
+        <div class="solvey-zoom-stage" id="img-zoom-stage">
+            <img id="img-zoom-img" src="" alt="Zoomed question figure">
+        </div>
+        <div class="solvey-zoom-hint">Tap image to zoom in/out · Esc to close</div>
     </div>
 
     <div id="roast-toast" class="roast-toast" role="status" aria-live="polite" hidden></div>

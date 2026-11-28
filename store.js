@@ -37,9 +37,13 @@ export function defaultUserData() {
         bookmarked: {},       // { qId: { moduleKey, q, o, a, explanation, chapter } | true }
         notes: {},            // { qId: { text, moduleKey, q, o, a, explanation, chapter, updatedAt } }
         presets: [],          // [{ id, name, settings }]
-        pendingSessions: [],  // [{ id, modKey, settings, queue, answers, struck, index, elapsedSec, qTimeLeft, sessionTimeLeft, savedAt }]
+        pendingSessions: [],  // [{ id, modKey, settings, queue, answers, struck, flagged, index, elapsedSec, qTimeLeft, sessionTimeLeft, savedAt }]
         history: [],          // [{ id, modKey, modTitle, settings, queue, answers, correct, wrong, skipped, durationSec, finishedAt }]
-        totalSeconds: 0
+        totalSeconds: 0,
+        dailyGoal: 30,        // daily question goal
+        dailyLog: {},         // { "YYYY-MM-DD": number }
+        examDate: "",         // "YYYY-MM-DD"
+        lastStudy: null       // { modKey, modTitle, category, updatedAt }
     };
 }
 
@@ -164,6 +168,10 @@ export function createCloudBridge({ onUserChanged, onDataMerged }) {
                         pendingSessions: compactPending,
                         history: compactHistory,
                         totalSeconds: storeData.totalSeconds || 0,
+                        dailyGoal: storeData.dailyGoal || 30,
+                        dailyLog: storeData.dailyLog || {},
+                        examDate: storeData.examDate || "",
+                        lastStudy: storeData.lastStudy || null,
                         updatedAt: serverTimestamp()
                     },
                     { merge: true }

@@ -17,6 +17,17 @@ import {
 
 const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
+const SUBJECT_BANNERS = {
+    "Anesthesia & Critical Care": "./banner/anesthesia.webp",
+    "ENT": "./banner/ent.webp",
+    "Family Medicine": "./banner/family-med.webp",
+    "Obstetrics & Gynecology": "./banner/obgyn.webp",
+    "Ophthalmology": "./banner/ophthalmology.webp",
+    "Orthopedic Surgery": "./banner/ortho.webp",
+    "Pediatrics": "./banner/peds.webp",
+    "Toxicology & Emergency Medicine": "./banner/tox.webp"
+};
+
 const appState = {
     activeNav: "home",
     category: "all",
@@ -50,6 +61,21 @@ const cloud = createCloudBridge({
         if (typeof remote.totalSeconds === "number" && remote.totalSeconds > (s.totalSeconds || 0)) {
             s.totalSeconds = remote.totalSeconds;
         }
+        if (typeof remote.dailyGoal === "number" && remote.dailyGoal > 0 && (!s.dailyGoal || s.dailyGoal === 30)) {
+            s.dailyGoal = remote.dailyGoal;
+        }
+        if (remote.dailyLog && typeof remote.dailyLog === "object") {
+            s.dailyLog = s.dailyLog || {};
+            for (const [dk, cnt] of Object.entries(remote.dailyLog)) {
+                s.dailyLog[dk] = Math.max(Number(s.dailyLog[dk]) || 0, Number(cnt) || 0);
+            }
+        }
+        if (remote.examDate && !s.examDate) {
+            s.examDate = remote.examDate;
+        }
+        if (remote.lastStudy && (!s.lastStudy || (remote.lastStudy.updatedAt || 0) > (s.lastStudy.updatedAt || 0))) {
+            s.lastStudy = remote.lastStudy;
+        }
         cloud.scheduleSync(s);
         renderHome();
         if (appState.activeNav === "history") renderHistory();
@@ -62,6 +88,8 @@ const cloud = createCloudBridge({
 /* ---------------- Navigation & Topbar ---------------- */
 
 function setView(viewId) {
+    closeFinishModal();
+    closeImageZoom();
     document.querySelectorAll(".view").forEach((el) => el.classList.remove("is-active"));
     const target = document.getElementById(viewId);
     if (target) target.classList.add("is-active");
@@ -105,7 +133,7 @@ function parseRawConfigSnippet(raw) {
     try {
         const j = JSON.parse(trimmed);
         if (j && j.apiKey) return j;
-    } catch (_) {}
+    } catch (_) { }
     const extract = (key) => {
         const m = trimmed.match(new RegExp(`["']?${key}["']?\\s*:\\s*["']([^"']+)["']`));
         return m ? m[1].trim() : "";
@@ -182,6 +210,7 @@ async function preloadAllModules() {
     );
     renderHome();
     populateFavoritesSubjectFilter();
+    if (appState.activeNav === "stats") renderStats();
 }
 
 function getModuleStats(mod) {
@@ -210,13 +239,371 @@ function getQuestionCorrectIndex(q) {
     return idx >= 0 ? idx : parseInt(q.a, 10);
 }
 
+/* ---------------- Study Tracking & Lesson Stats Helpers ---------------- */
+
+function getLocalDateKey(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+}
+
+function shiftLocalDateKey(dateKey, deltaDays) {
+    const parts = String(dateKey || "").split("-").map(Number);
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return "";
+    const dt = new Date(parts[0], parts[1] - 1, parts[2] + deltaDays);
+    return getLocalDateKey(dt);
+}
+
+function recordDailySolved(count = 1) {
+    if (count <= 0) return;
+    if (!appState.store.dailyLog || typeof appState.store.dailyLog !== "object") {
+        appState.store.dailyLog = {};
+    }
+    const key = getLocalDateKey();
+    appState.store.dailyLog[key] = (Number(appState.store.dailyLog[key]) || 0) + count;
+}
+
+function getStudyStreak() {
+    const log = appState.store.dailyLog || {};
+    const todayKey = getLocalDateKey();
+    const solvedToday = Number(log[todayKey]) || 0;
+    let cursor = todayKey;
+    let atRisk = false;
+
+    if (solvedToday <= 0) {
+        cursor = shiftLocalDateKey(todayKey, -1);
+        if ((Number(log[cursor]) || 0) <= 0) {
+            return { streak: 0, solvedToday: 0, atRisk: false };
+        }
+        atRisk = true;
+    }
+
+    let streak = 0;
+    while (cursor && (Number(log[cursor]) || 0) > 0 && streak < 3650) {
+        streak++;
+        cursor = shiftLocalDateKey(cursor, -1);
+    }
+    return { streak, solvedToday, atRisk };
+}
+
+function getDaysUntilExam(examDateStr) {
+    if (!examDateStr) return null;
+    const parts = String(examDateStr).split("-").map(Number);
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+    const now = new Date();
+    const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const examMs = new Date(parts[0], parts[1] - 1, parts[2]).getTime();
+    return Math.round((examMs - todayMs) / 86400000);
+}
+
+function getTotalBankStats() {
+    let total = 0;
+    let solved = 0;
+    let wrong = 0;
+    for (const mod of YEAR5_MODULES) {
+        const st = getModuleStats(mod);
+        total += st.total;
+        solved += st.solved;
+        wrong += st.wrong;
+    }
+    return { total, solved, remaining: Math.max(0, total - solved), wrong };
+}
+
+function getModuleLessonStats(mod) {
+    const tree = appState.modulesCache[mod.key];
+    if (!tree) return [];
+    const items = [];
+    const chapterKeys = Object.keys(tree).sort();
+
+    for (const ck of chapterKeys) {
+        const val = tree[ck];
+        const cleanChap = ck.replace(/^\d+\.\s*/, "");
+        if (val && typeof val === "object" && !Array.isArray(val)) {
+            const subKeys = Object.keys(val).sort();
+            for (const sk of subKeys) {
+                const cleanSub = sk.replace(/^\d+\.\s*/, "");
+                items.push({
+                    lessonId: `${ck}___${sk}`,
+                    lessonLabel: cleanSub,
+                    chapterLabel: `${cleanChap} / ${cleanSub}`,
+                    node: val[sk]
+                });
+            }
+        } else {
+            items.push({
+                lessonId: ck,
+                lessonLabel: cleanChap,
+                chapterLabel: cleanChap,
+                node: val
+            });
+        }
+    }
+
+    return items.map((it) => {
+        const qs = extractQuestions(it.node, it.chapterLabel);
+        let correct = 0;
+        let wrong = 0;
+        let wrongAttempts = 0;
+        for (const q of qs) {
+            const qid = getQuestionId(q, mod.key);
+            const st = appState.store.answered[qid];
+            if (st === "correct") correct++;
+            else if (st === "wrong") wrong++;
+            wrongAttempts += Number(appState.store.wrongCounts[qid]) || 0;
+        }
+        const solved = correct + wrong;
+        const accuracy = solved > 0 ? Math.round((correct / solved) * 100) : null;
+        return {
+            mod,
+            lessonId: it.lessonId,
+            lessonLabel: it.lessonLabel,
+            chapterLabel: it.chapterLabel,
+            node: it.node,
+            total: qs.length,
+            solved,
+            correct,
+            wrong,
+            wrongAttempts,
+            accuracy
+        };
+    }).filter((l) => l.total > 0);
+}
+
+function getAllLessonStats() {
+    const all = [];
+    for (const mod of YEAR5_MODULES) {
+        all.push(...getModuleLessonStats(mod));
+    }
+    return all;
+}
+
+function getWeakestLessons(allLessons = null) {
+    const list = allLessons || getAllLessonStats();
+    const solvedLessons = list.filter((l) => l.solved > 0);
+    let weak = solvedLessons.filter((l) => l.accuracy < 100 || l.wrong > 0);
+    if (!weak.length) {
+        weak = solvedLessons.filter((l) => l.wrongAttempts > 0);
+    }
+    return weak.sort((a, b) => {
+        if (a.accuracy !== b.accuracy) return a.accuracy - b.accuracy;
+        if (b.wrong !== a.wrong) return b.wrong - a.wrong;
+        if (b.wrongAttempts !== a.wrongAttempts) return b.wrongAttempts - a.wrongAttempts;
+        return b.solved - a.solved;
+    });
+}
+
+function startWeakLessonsSession(singleLesson = null) {
+    const targets = singleLesson ? [singleLesson] : getWeakestLessons().slice(0, 6);
+    if (!targets.length) return;
+
+    const wrongPool = [];
+    const unsolvedPool = [];
+    const restPool = [];
+    const seen = new Set();
+
+    for (const lesson of targets) {
+        const qs = extractQuestions(lesson.node, lesson.chapterLabel);
+        for (const q of qs) {
+            const qid = getQuestionId(q, lesson.mod.key);
+            if (seen.has(qid)) continue;
+            seen.add(qid);
+            const item = {
+                ...q,
+                _qid: qid,
+                _moduleKey: lesson.mod.key,
+                _chapter: q._chapter || lesson.chapterLabel
+            };
+            const st = appState.store.answered[qid];
+            if (st === "wrong") wrongPool.push(item);
+            else if (!st) unsolvedPool.push(item);
+            else restPool.push(item);
+        }
+    }
+
+    const combined = [
+        ...orderQuestions(wrongPool, "hardest"),
+        ...orderQuestions(unsolvedPool, "random"),
+        ...orderQuestions(restPool, "hardest")
+    ];
+
+    const queue = combined.slice(0, 20).map((q) => prepareQuestionForSession(q, false));
+    if (!queue.length) return;
+
+    const settings = {
+        source: "all",
+        countType: String(queue.length),
+        customCount: queue.length,
+        order: "hardest",
+        mode: "learning",
+        timerType: "off",
+        timerValue: 60,
+        shuffleOptions: false
+    };
+
+    appState.session = {
+        id: `sess_${Date.now()}`,
+        modKey: singleLesson ? singleLesson.mod.key : "weak_lessons",
+        modTitle: singleLesson ? `${singleLesson.mod.title} · ${singleLesson.lessonLabel}` : "Weak lessons",
+        settings,
+        queue,
+        answers: new Array(queue.length).fill(null),
+        struck: queue.map(() => []),
+        flagged: new Array(queue.length).fill(false),
+        index: 0,
+        elapsedSec: 0,
+        qTimeLeft: 0,
+        sessionTimeLeft: 0,
+        strikeMode: false
+    };
+
+    openQuestionScreen();
+}
+
 /* ---------------- SCREEN 1: HOME ---------------- */
+
+function renderStudyTracker() {
+    const store = appState.store;
+    const goal = Math.max(1, parseInt(store.dailyGoal, 10) || 30);
+    const { streak, solvedToday, atRisk } = getStudyStreak();
+    const bank = getTotalBankStats();
+
+    const goalText = document.getElementById("tracker-goal-text");
+    const goalBar = document.getElementById("tracker-goal-bar");
+    const goalInput = document.getElementById("tracker-goal-input");
+    if (goalText) goalText.textContent = `${solvedToday} / ${goal}`;
+    if (goalBar) goalBar.style.width = `${Math.min(100, (solvedToday / goal) * 100)}%`;
+    if (goalInput && document.activeElement !== goalInput) goalInput.value = String(goal);
+
+    const streakVal = document.getElementById("tracker-streak-value");
+    const streakSub = document.getElementById("tracker-streak-sub");
+    if (streakVal) streakVal.textContent = `${streak} ${streak === 1 ? "day" : "days"}`;
+    if (streakSub) {
+        if (solvedToday >= goal) streakSub.textContent = "Daily goal reached!";
+        else if (solvedToday > 0) streakSub.textContent = "Active today";
+        else if (streak > 0 && atRisk) streakSub.textContent = "Solve 1 question today to keep it";
+        else streakSub.textContent = "Solve 1 question today";
+    }
+
+    const examVal = document.getElementById("tracker-exam-value");
+    const examSub = document.getElementById("tracker-exam-sub");
+    const examEditBtn = document.getElementById("tracker-exam-edit-btn");
+    const examInput = document.getElementById("tracker-exam-input");
+    const daysLeft = getDaysUntilExam(store.examDate);
+
+    if (examInput && document.activeElement !== examInput) {
+        examInput.value = store.examDate || "";
+    }
+    if (daysLeft === null) {
+        if (examVal) examVal.textContent = "No date set";
+        if (examSub) examSub.textContent = "Set your exam date for daily target";
+        if (examEditBtn) examEditBtn.textContent = "Set date";
+    } else {
+        if (examEditBtn) examEditBtn.textContent = "Edit";
+        if (daysLeft > 0) {
+            if (examVal) examVal.textContent = `${daysLeft} ${daysLeft === 1 ? "day" : "days"} left`;
+            if (examSub) {
+                if (bank.total === 0) examSub.textContent = "Loading question bank...";
+                else if (bank.remaining === 0) examSub.textContent = "All questions solved!";
+                else examSub.textContent = `Need ${Math.ceil(bank.remaining / daysLeft)} Q/day (${bank.remaining} left)`;
+            }
+        } else if (daysLeft === 0) {
+            if (examVal) examVal.textContent = "Exam is today";
+            if (examSub) examSub.textContent = bank.remaining > 0 ? `${bank.remaining} unsolved left` : "All questions solved!";
+        } else {
+            if (examVal) examVal.textContent = "Exam passed";
+            if (examSub) examSub.textContent = "Update or clear your exam date";
+        }
+    }
+
+    const weakRow = document.getElementById("tracker-weak-row");
+    const weakSub = document.getElementById("home-weak-sub");
+    if (weakRow && weakSub) {
+        const weak = getWeakestLessons();
+        if (weak.length > 0) {
+            const top = weak[0];
+            weakSub.textContent = `Weakest: ${top.lessonLabel} (${top.accuracy}% accuracy · ${top.wrong} wrong)`;
+            weakRow.style.display = "flex";
+        } else {
+            weakRow.style.display = "none";
+        }
+    }
+}
+
+function getLastStudiedModule() {
+    const ls = appState.store.lastStudy;
+    if (ls && ls.modKey) {
+        const found = YEAR5_MODULES.find((m) => m.key === ls.modKey);
+        if (found) return found;
+    }
+    const hist = appState.store.history || [];
+    for (const h of hist) {
+        const found = YEAR5_MODULES.find((m) => m.key === h.modKey);
+        if (found) return found;
+    }
+    return null;
+}
 
 function renderUnfinishedStrip() {
     const strip = document.getElementById("unfinished-strip");
     const list = document.getElementById("unfinished-list");
     const pending = appState.store.pendingSessions || [];
-    if (!pending.length) {
+
+    if (pending.length) {
+        strip.style.display = "block";
+        list.innerHTML = "";
+
+        const p = pending[0];
+        const card = document.createElement("div");
+        card.className = "unfinished-card";
+
+        const info = document.createElement("div");
+        info.className = "unfinished-info";
+        const title = document.createElement("span");
+        title.className = "unfinished-title";
+        title.textContent = `Continue where you left off: ${p.modTitle || p.modKey}`;
+
+        const sub = document.createElement("span");
+        sub.className = "unfinished-sub tabular";
+        const answeredSoFar = (p.answers || []).filter((a) => a !== null).length;
+        const modMeta = YEAR5_MODULES.find((m) => m.key === p.modKey);
+        const catTxt = modMeta ? CATEGORY_LABELS[modMeta.category] : "";
+        const modeTxt = p.settings && p.settings.mode === "exam" ? "Exam" : "Learning";
+        sub.textContent = `${catTxt ? catTxt + " · " : ""}${modeTxt} · ${answeredSoFar} / ${(p.queue || []).length} answered`;
+
+        info.appendChild(title);
+        info.appendChild(sub);
+
+        const actions = document.createElement("div");
+        actions.className = "unfinished-actions";
+
+        const disBtn = document.createElement("button");
+        disBtn.type = "button";
+        disBtn.className = "text-link";
+        disBtn.textContent = "Discard";
+        disBtn.addEventListener("click", () => {
+            appState.store.pendingSessions = appState.store.pendingSessions.filter((x) => x.id !== p.id);
+            cloud.scheduleSync(appState.store);
+            renderUnfinishedStrip();
+        });
+
+        const resBtn = document.createElement("button");
+        resBtn.type = "button";
+        resBtn.className = "flat-btn is-primary";
+        resBtn.textContent = "Resume";
+        resBtn.addEventListener("click", () => resumePendingSession(p.id));
+
+        actions.appendChild(disBtn);
+        actions.appendChild(resBtn);
+
+        card.appendChild(info);
+        card.appendChild(actions);
+        list.appendChild(card);
+        return;
+    }
+
+    const lastMod = getLastStudiedModule();
+    if (!lastMod) {
         strip.style.display = "none";
         list.innerHTML = "";
         return;
@@ -224,8 +611,8 @@ function renderUnfinishedStrip() {
 
     strip.style.display = "block";
     list.innerHTML = "";
+    const stats = getModuleStats(lastMod);
 
-    const p = pending[0];
     const card = document.createElement("div");
     card.className = "unfinished-card";
 
@@ -233,15 +620,14 @@ function renderUnfinishedStrip() {
     info.className = "unfinished-info";
     const title = document.createElement("span");
     title.className = "unfinished-title";
-    title.textContent = `Continue: ${p.modTitle || p.modKey}`;
+    title.textContent = `Continue where you left off: ${lastMod.title}`;
 
     const sub = document.createElement("span");
     sub.className = "unfinished-sub tabular";
-    const answeredSoFar = (p.answers || []).filter((a) => a !== null).length;
-    const modMeta = YEAR5_MODULES.find((m) => m.key === p.modKey);
-    const catTxt = modMeta ? CATEGORY_LABELS[modMeta.category] : "";
-    const modeTxt = p.settings && p.settings.mode === "exam" ? "Exam" : "Learning";
-    sub.textContent = `${catTxt ? catTxt + " · " : ""}${modeTxt} · ${answeredSoFar} / ${(p.queue || []).length} answered`;
+    const catTxt = CATEGORY_LABELS[lastMod.category] || "";
+    sub.textContent = stats.total > 0
+        ? `${catTxt} · ${stats.solved} / ${stats.total} solved`
+        : catTxt;
 
     info.appendChild(title);
     info.appendChild(sub);
@@ -249,39 +635,28 @@ function renderUnfinishedStrip() {
     const actions = document.createElement("div");
     actions.className = "unfinished-actions";
 
-    const disBtn = document.createElement("button");
-    disBtn.type = "button";
-    disBtn.className = "text-link";
-    disBtn.textContent = "Discard";
-    disBtn.addEventListener("click", () => {
-        appState.store.pendingSessions = appState.store.pendingSessions.filter((x) => x.id !== p.id);
-        cloud.scheduleSync(appState.store);
-        renderUnfinishedStrip();
-    });
+    const contBtn = document.createElement("button");
+    contBtn.type = "button";
+    contBtn.className = "flat-btn is-primary";
+    contBtn.textContent = "Continue";
+    contBtn.addEventListener("click", () => openSessionSetup(lastMod));
 
-    const resBtn = document.createElement("button");
-    resBtn.type = "button";
-    resBtn.className = "flat-btn is-primary";
-    resBtn.textContent = "Resume";
-    resBtn.addEventListener("click", () => resumePendingSession(p.id));
-
-    actions.appendChild(disBtn);
-    actions.appendChild(resBtn);
-
+    actions.appendChild(contBtn);
     card.appendChild(info);
     card.appendChild(actions);
     list.appendChild(card);
 }
 
 function renderHome() {
+    renderStudyTracker();
     renderUnfinishedStrip();
 
-    const table = document.getElementById("subject-table");
+    const grid = document.getElementById("subject-table");
     const statusEl = document.getElementById("home-status");
-    if (!table) return;
-    table.innerHTML = "";
+    if (!grid) return;
+    grid.innerHTML = "";
 
-    // Build dynamic type columns & grouped subject rows directly from YEAR5_MODULES
+    // Group YEAR5_MODULES by subject into one card per module
     const categories = [];
     const subjectOrder = [];
     const bySubject = new Map();
@@ -296,8 +671,6 @@ function renderHome() {
         bySubject.get(sid).byCat[mod.category] = mod;
     }
 
-    table.style.setProperty("--type-cols", String(categories.length || 1));
-
     const term = appState.search.trim().toLowerCase();
     const visibleSubjects = subjectOrder
         .map((sid) => bySubject.get(sid))
@@ -309,80 +682,105 @@ function renderHome() {
     }
     statusEl.textContent = "";
 
-    const headerRow = document.createElement("div");
-    headerRow.className = "subjects-header-row";
-    const hSubj = document.createElement("div");
-    hSubj.textContent = "Subject";
-    headerRow.appendChild(hSubj);
-    categories.forEach((cat) => {
-        const hCat = document.createElement("div");
-        hCat.textContent = CATEGORY_LABELS[cat] || cat;
-        headerRow.appendChild(hCat);
-    });
-    table.appendChild(headerRow);
-
     visibleSubjects.forEach((grp) => {
-        const row = document.createElement("div");
-        row.className = "subject-row-item";
+        const availableMods = categories.map((cat) => grp.byCat[cat]).filter(Boolean);
+        const primaryMod = availableMods[0];
+        if (!primaryMod) return;
 
-        const nameCell = document.createElement("div");
-        nameCell.className = "subject-name-cell";
-        nameCell.textContent = grp.title;
-        row.appendChild(nameCell);
-
-        const cellsWrap = document.createElement("div");
-        cellsWrap.className = "subject-type-cells-row";
-
-        categories.forEach((cat) => {
-            const mod = grp.byCat[cat];
-            if (!mod) {
-                const empty = document.createElement("div");
-                empty.className = "type-cell-empty";
-                empty.setAttribute("aria-label", `${grp.title} ${CATEGORY_LABELS[cat] || cat} unavailable`);
-                empty.textContent = "—";
-                cellsWrap.appendChild(empty);
-                return;
-            }
-
-            const stats = getModuleStats(mod);
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "type-cell-btn";
-
-            const mLbl = document.createElement("span");
-            mLbl.className = "type-cell-mobile-label";
-            mLbl.textContent = CATEGORY_LABELS[cat] || cat;
-            btn.appendChild(mLbl);
-
-            const nums = document.createElement("div");
-            nums.className = "type-cell-nums tabular";
-            const totalSpan = document.createElement("span");
-            totalSpan.className = "type-cell-total";
-            totalSpan.textContent = stats.total > 0 ? String(stats.total) : "—";
-            nums.appendChild(totalSpan);
-
-            if (stats.solved > 0) {
-                const solvedSpan = document.createElement("span");
-                solvedSpan.className = "type-cell-solved";
-                solvedSpan.textContent = `${stats.solved} solved`;
-                nums.appendChild(solvedSpan);
-            }
-            btn.appendChild(nums);
-
-            const line = document.createElement("div");
-            line.className = "progress-line";
-            const fill = document.createElement("div");
-            fill.className = "progress-line-fill";
-            fill.style.width = stats.total > 0 ? `${Math.min(100, (stats.solved / stats.total) * 100)}%` : "0%";
-            line.appendChild(fill);
-            btn.appendChild(line);
-
-            btn.addEventListener("click", () => openSessionSetup(mod));
-            cellsWrap.appendChild(btn);
+        let totalQuestions = 0;
+        let totalSolved = 0;
+        const modStatsMap = new Map();
+        availableMods.forEach((mod) => {
+            const st = getModuleStats(mod);
+            modStatsMap.set(mod.key, st);
+            totalQuestions += st.total;
+            totalSolved += st.solved;
         });
 
-        row.appendChild(cellsWrap);
-        table.appendChild(row);
+        const card = document.createElement("article");
+        card.className = "module-card";
+
+        const coverBtn = document.createElement("button");
+        coverBtn.type = "button";
+        coverBtn.className = "module-card-cover-btn";
+        coverBtn.setAttribute("aria-label", `Open ${grp.title}`);
+        coverBtn.addEventListener("click", () => openSessionSetup(primaryMod));
+
+        const bannerSrc = SUBJECT_BANNERS[grp.subjectId] || SUBJECT_BANNERS[grp.title] || "";
+        if (bannerSrc) {
+            const media = document.createElement("div");
+            media.className = "module-card-media";
+            const img = document.createElement("img");
+            img.className = "module-card-img";
+            img.src = bannerSrc;
+            img.alt = `${grp.title} module cover`;
+            img.loading = "lazy";
+            img.decoding = "async";
+            img.width = 1280;
+            img.height = 720;
+            media.appendChild(img);
+            coverBtn.appendChild(media);
+        }
+
+        const header = document.createElement("div");
+        header.className = "module-card-header";
+
+        const titleEl = document.createElement("h2");
+        titleEl.className = "module-card-title";
+        titleEl.textContent = grp.title;
+
+        const meta = document.createElement("div");
+        meta.className = "module-card-meta tabular";
+        const secCountSpan = document.createElement("span");
+        secCountSpan.textContent = `${availableMods.length} ${availableMods.length === 1 ? "exam" : "exams"}`;
+        const progSpan = document.createElement("span");
+        progSpan.textContent = totalQuestions > 0 ? `${totalSolved} / ${totalQuestions} solved` : "—";
+        meta.appendChild(secCountSpan);
+        meta.appendChild(progSpan);
+
+        const line = document.createElement("div");
+        line.className = "progress-line";
+        const fill = document.createElement("div");
+        fill.className = "progress-line-fill";
+        fill.style.width = totalQuestions > 0 ? `${Math.min(100, (totalSolved / totalQuestions) * 100)}%` : "0%";
+        line.appendChild(fill);
+
+        header.appendChild(titleEl);
+        header.appendChild(meta);
+        header.appendChild(line);
+        coverBtn.appendChild(header);
+        card.appendChild(coverBtn);
+
+        const sectionsWrap = document.createElement("div");
+        sectionsWrap.className = "module-card-sections";
+
+        availableMods.forEach((mod) => {
+            const st = modStatsMap.get(mod.key) || { total: 0, solved: 0 };
+            const secBtn = document.createElement("button");
+            secBtn.type = "button";
+            secBtn.className = "module-sec-btn";
+            secBtn.setAttribute("aria-label", `${grp.title} ${CATEGORY_LABELS[mod.category] || mod.category}`);
+
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "module-sec-name";
+            nameSpan.textContent = CATEGORY_LABELS[mod.category] || mod.category;
+
+            const statSpan = document.createElement("span");
+            statSpan.className = "module-sec-stat tabular";
+            if (st.total > 0) {
+                statSpan.textContent = st.solved > 0 ? `${st.solved} / ${st.total}` : `${st.total} Q`;
+            } else {
+                statSpan.textContent = "—";
+            }
+
+            secBtn.appendChild(nameSpan);
+            secBtn.appendChild(statSpan);
+            secBtn.addEventListener("click", () => openSessionSetup(mod));
+            sectionsWrap.appendChild(secBtn);
+        });
+
+        card.appendChild(sectionsWrap);
+        grid.appendChild(card);
     });
 }
 
@@ -820,6 +1218,16 @@ function startConfiguredSession(customQueue = null) {
 
     if (!queue.length) return;
 
+    if (!customQueue) {
+        appState.store.lastStudy = {
+            modKey: mod.key,
+            modTitle: mod.title,
+            category: mod.category,
+            updatedAt: Date.now()
+        };
+        cloud.scheduleSync(appState.store);
+    }
+
     appState.session = {
         id: `sess_${Date.now()}`,
         modKey: mod.key,
@@ -828,6 +1236,7 @@ function startConfiguredSession(customQueue = null) {
         queue,
         answers: new Array(queue.length).fill(null),
         struck: queue.map(() => []),
+        flagged: new Array(queue.length).fill(false),
         index: 0,
         elapsedSec: 0,
         qTimeLeft: settings.timerType === "per_question" ? (parseInt(settings.timerValue, 10) || 60) : 0,
@@ -844,8 +1253,11 @@ function resumePendingSession(pendingId) {
     appState.store.pendingSessions = appState.store.pendingSessions.filter((x) => x.id !== pendingId);
     cloud.scheduleSync(appState.store);
 
+    const qLen = (p.queue || []).length;
     appState.session = {
         ...p,
+        struck: Array.isArray(p.struck) ? p.struck : (p.queue || []).map(() => []),
+        flagged: Array.isArray(p.flagged) ? p.flagged : new Array(qLen).fill(false),
         strikeMode: false
     };
     openQuestionScreen();
@@ -927,7 +1339,7 @@ function renderQuestionMap() {
                 btn.classList.add("is-answered");
             }
         }
-        if (appState.store.bookmarked[q._qid]) {
+        if (sess.flagged && sess.flagged[idx]) {
             btn.classList.add("is-flagged");
         }
 
@@ -962,7 +1374,7 @@ function renderCurrentQuestion() {
     const imgSrc = resolveMediaPath(q.img);
     if (imgSrc) {
         imgEl.src = imgSrc;
-        mediaWrap.style.display = "block";
+        mediaWrap.style.display = "flex";
     } else {
         imgEl.removeAttribute("src");
         mediaWrap.style.display = "none";
@@ -1033,6 +1445,12 @@ function renderCurrentQuestion() {
     });
 
     // Tools state
+    const isFlagged = Boolean(sess.flagged && sess.flagged[sess.index]);
+    const revBtn = document.getElementById("tool-review-btn");
+    const revLbl = document.getElementById("tool-review-label");
+    if (revBtn) revBtn.classList.toggle("is-flagged", isFlagged);
+    if (revLbl) revLbl.textContent = isFlagged ? "Marked for review" : "Mark for review";
+
     const isFav = Boolean(appState.store.bookmarked[q._qid]);
     document.getElementById("tool-fav-btn").classList.toggle("is-flagged", isFav);
     document.getElementById("tool-fav-label").textContent = isFav ? "Favorited" : "Favorite";
@@ -1040,6 +1458,8 @@ function renderCurrentQuestion() {
     const hasNote = Boolean(appState.store.notes[q._qid] && appState.store.notes[q._qid].text);
     document.getElementById("tool-note-btn").classList.toggle("is-accent", hasNote);
     document.getElementById("tool-note-label").textContent = hasNote ? "Note saved" : "Note";
+
+    updateStrikeModeUI();
 
     // Drawers closed on question render
     document.getElementById("note-drawer").classList.remove("is-open");
@@ -1068,10 +1488,23 @@ function renderCurrentQuestion() {
     renderQuestionMap();
 }
 
+function updateStrikeModeUI() {
+    const ind = document.getElementById("q-strike-indicator");
+    if (!ind) return;
+    ind.style.display = appState.session && appState.session.strikeMode ? "block" : "none";
+}
+
 function updateToolsInPlace() {
     const sess = appState.session;
     if (!sess) return;
     const q = sess.queue[sess.index];
+
+    const isFlagged = Boolean(sess.flagged && sess.flagged[sess.index]);
+    const revBtn = document.getElementById("tool-review-btn");
+    const revLbl = document.getElementById("tool-review-label");
+    if (revBtn) revBtn.classList.toggle("is-flagged", isFlagged);
+    if (revLbl) revLbl.textContent = isFlagged ? "Marked for review" : "Mark for review";
+
     const isFav = Boolean(appState.store.bookmarked[q._qid]);
     document.getElementById("tool-fav-btn").classList.toggle("is-flagged", isFav);
     document.getElementById("tool-fav-label").textContent = isFav ? "Favorited" : "Favorite";
@@ -1097,7 +1530,7 @@ function updateMapButtonInPlace(idx) {
             btn.classList.add("is-answered");
         }
     }
-    if (appState.store.bookmarked[q._qid]) btn.classList.add("is-flagged");
+    if (sess.flagged && sess.flagged[idx]) btn.classList.add("is-flagged");
 }
 
 function updateOptionStatesInPlace(animateNew = false) {
@@ -1173,6 +1606,11 @@ function toggleStrikeOption(optIdx) {
 function handleOptionSelect(optIdx) {
     const sess = appState.session;
     if (!sess) return;
+    if (sess.strikeMode) {
+        toggleStrikeOption(optIdx);
+        return;
+    }
+
     const q = sess.queue[sess.index];
     const isLearning = sess.settings.mode === "learning";
 
@@ -1188,16 +1626,28 @@ function handleOptionSelect(optIdx) {
         if (!isCorrect) {
             appState.store.wrongCounts[q._qid] = (appState.store.wrongCounts[q._qid] || 0) + 1;
         }
+        recordDailySolved(1);
         cloud.scheduleSync(appState.store);
     }
 
     updateOptionStatesInPlace(isLearning && wasUnanswered);
+
+    if (isLearning && wasUnanswered) {
+        const expBlock = document.getElementById("q-explanation-block");
+        if (expBlock && expBlock.classList.contains("is-visible")) {
+            const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            requestAnimationFrame(() => {
+                expBlock.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "nearest" });
+            });
+        }
+    }
 }
 
 function jumpToQuestion(targetIndex) {
     const sess = appState.session;
     if (!sess || targetIndex < 0 || targetIndex >= sess.queue.length) return;
     sess.index = targetIndex;
+    sess.strikeMode = false;
     if (sess.settings.timerType === "per_question") {
         sess.qTimeLeft = parseInt(sess.settings.timerValue, 10) || 60;
     }
@@ -1238,6 +1688,7 @@ function finishActiveSession() {
     let correct = 0;
     let wrong = 0;
     let skipped = 0;
+    let examAnswered = 0;
 
     sess.queue.forEach((q, idx) => {
         const ans = sess.answers[idx];
@@ -1251,6 +1702,7 @@ function finishActiveSession() {
 
         // Commit exam mode answers upon finish
         if (sess.settings.mode === "exam") {
+            examAnswered++;
             appState.store.answered[q._qid] = isCorrect ? "correct" : "wrong";
             appState.store.attemptCounts[q._qid] = (appState.store.attemptCounts[q._qid] || 0) + 1;
             if (!isCorrect) {
@@ -1258,6 +1710,10 @@ function finishActiveSession() {
             }
         }
     });
+
+    if (examAnswered > 0) {
+        recordDailySolved(examAnswered);
+    }
 
     const resultRecord = {
         id: sess.id,
@@ -1279,7 +1735,68 @@ function finishActiveSession() {
     cloud.scheduleSync(appState.store);
 
     appState.session = null;
+    closeFinishModal();
     openResultsScreen(resultRecord);
+}
+
+function requestFinishSession() {
+    const sess = appState.session;
+    if (!sess) return;
+    const modal = document.getElementById("finish-confirm-modal");
+    if (!modal) {
+        finishActiveSession();
+        return;
+    }
+
+    const total = sess.queue.length;
+    const unanswered = sess.answers.filter((a) => a === null).length;
+    const flagged = (sess.flagged || []).filter(Boolean).length;
+    const answered = total - unanswered;
+
+    document.getElementById("finish-confirm-summary").textContent =
+        `${answered} of ${total} questions answered.`;
+    document.getElementById("finish-unanswered-count").textContent = String(unanswered);
+    document.getElementById("finish-flagged-count").textContent = String(flagged);
+
+    const jumpBtn = document.getElementById("finish-jump-flagged-btn");
+    if (jumpBtn) jumpBtn.style.display = flagged > 0 ? "inline-flex" : "none";
+
+    modal.hidden = false;
+    const focusTarget = (unanswered > 0 || flagged > 0)
+        ? document.getElementById("finish-cancel-btn")
+        : document.getElementById("finish-confirm-btn");
+    if (focusTarget) focusTarget.focus();
+}
+
+function closeFinishModal() {
+    const modal = document.getElementById("finish-confirm-modal");
+    if (modal) modal.hidden = true;
+}
+
+function openImageZoom() {
+    const srcEl = document.getElementById("q-img");
+    const modal = document.getElementById("img-zoom-modal");
+    const zoomImg = document.getElementById("img-zoom-img");
+    if (!srcEl || !srcEl.getAttribute("src") || !modal || !zoomImg) return;
+    zoomImg.src = srcEl.src;
+    zoomImg.classList.remove("is-zoomed");
+    modal.hidden = false;
+    const closeBtn = document.getElementById("img-zoom-close-btn");
+    if (closeBtn) closeBtn.focus();
+}
+
+function closeImageZoom() {
+    const modal = document.getElementById("img-zoom-modal");
+    const zoomImg = document.getElementById("img-zoom-img");
+    if (modal) modal.hidden = true;
+    if (zoomImg) zoomImg.classList.remove("is-zoomed");
+}
+
+function handleNextAction() {
+    const sess = appState.session;
+    if (!sess) return;
+    if (sess.index + 1 >= sess.queue.length) requestFinishSession();
+    else jumpToQuestion(sess.index + 1);
 }
 
 /* ---------------- SCREEN 4: RESULTS + REVIEW ---------------- */
@@ -1613,37 +2130,106 @@ function renderMistakes() {
 function renderStats() {
     const sumRow = document.getElementById("stats-summary-row");
     const listEl = document.getElementById("stats-subject-list");
+    const weakListEl = document.getElementById("stats-weak-list");
+    const weakEmptyEl = document.getElementById("stats-weak-empty");
+    const weakBtn = document.getElementById("stats-weak-btn");
 
     const answeredVals = Object.values(appState.store.answered || {});
     const totalSolved = answeredVals.length;
     const totalCorrect = answeredVals.filter((v) => v === "correct").length;
     const totalWrong = answeredVals.filter((v) => v === "wrong").length;
     const acc = totalSolved > 0 ? Math.round((totalCorrect / totalSolved) * 100) : 0;
+    const { streak, solvedToday } = getStudyStreak();
+    const goal = Math.max(1, parseInt(appState.store.dailyGoal, 10) || 30);
 
     sumRow.innerHTML = `
         <div class="stat-card"><div class="stat-label">Questions solved</div><div class="stat-value">${totalSolved}</div></div>
         <div class="stat-card"><div class="stat-label">Correct</div><div class="stat-value fig-correct">${totalCorrect}</div></div>
         <div class="stat-card"><div class="stat-label">Incorrect</div><div class="stat-value fig-wrong">${totalWrong}</div></div>
         <div class="stat-card"><div class="stat-label">Accuracy</div><div class="stat-value">${acc}%</div></div>
+        <div class="stat-card"><div class="stat-label">Today / Goal</div><div class="stat-value">${solvedToday} / ${goal}</div></div>
+        <div class="stat-card"><div class="stat-label">Streak</div><div class="stat-value">${streak} ${streak === 1 ? "day" : "days"}</div></div>
         <div class="stat-card"><div class="stat-label">Time practiced</div><div class="stat-value">${formatDuration(appState.store.totalSeconds || 0)}</div></div>
     `;
+
+    const allLessons = getAllLessonStats();
+    const weakLessons = getWeakestLessons(allLessons);
+
+    if (weakListEl && weakEmptyEl && weakBtn) {
+        weakListEl.innerHTML = "";
+        if (!weakLessons.length) {
+            weakBtn.style.display = "none";
+            weakEmptyEl.textContent = totalSolved > 0
+                ? "No weak lessons right now — 100% accuracy across solved lessons."
+                : "Solve some questions to identify your weakest lessons.";
+        } else {
+            weakBtn.style.display = "inline-flex";
+            weakEmptyEl.textContent = "";
+            weakLessons.slice(0, 8).forEach((l) => {
+                const row = document.createElement("div");
+                row.className = "desk-row-card";
+
+                const left = document.createElement("div");
+                const title = document.createElement("div");
+                title.style.fontWeight = "600";
+                title.textContent = l.lessonLabel;
+                const meta = document.createElement("div");
+                meta.className = "status-note tabular";
+                meta.style.marginTop = "2px";
+                meta.textContent = `${l.mod.title} · ${CATEGORY_LABELS[l.mod.category]} · ${l.solved}/${l.total} solved · ${l.wrong} wrong`;
+                left.appendChild(title);
+                left.appendChild(meta);
+
+                const right = document.createElement("div");
+                right.style.display = "flex";
+                right.style.alignItems = "center";
+                right.style.gap = "10px";
+
+                const pill = document.createElement("span");
+                pill.className = `acc-pill tabular ${l.accuracy < 60 ? "is-low" : (l.accuracy < 80 ? "is-mid" : "is-high")}`;
+                pill.textContent = `${l.accuracy}%`;
+
+                const pBtn = document.createElement("button");
+                pBtn.type = "button";
+                pBtn.className = "flat-btn";
+                pBtn.textContent = "Practice";
+                pBtn.addEventListener("click", () => startWeakLessonsSession(l));
+
+                right.appendChild(pill);
+                right.appendChild(pBtn);
+                row.appendChild(left);
+                row.appendChild(right);
+                weakListEl.appendChild(row);
+            });
+        }
+    }
 
     listEl.innerHTML = "";
     YEAR5_MODULES.forEach((mod) => {
         const stats = getModuleStats(mod);
         if (stats.total === 0) return;
 
+        const modCorrect = stats.solved - stats.wrong;
+        const modAcc = stats.solved > 0 ? Math.round((modCorrect / stats.solved) * 100) : null;
+        const lessons = getModuleLessonStats(mod);
+
         const card = document.createElement("div");
-        card.className = "desk-row-card";
-        card.style.display = "block";
+        card.className = "stats-subject-card";
+
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "stats-subject-toggle";
+        toggleBtn.setAttribute("aria-expanded", "false");
 
         const top = document.createElement("div");
         top.style.display = "flex";
         top.style.justifyContent = "space-between";
         top.style.alignItems = "baseline";
         top.style.gap = "12px";
-        top.innerHTML = `<span style="font-weight: 500;">${escapeHtml(mod.title)} <span class="topbar-subject">(${CATEGORY_LABELS[mod.category]})</span></span>
-                         <span class="topbar-subject tabular">${stats.solved} / ${stats.total} · ${stats.wrong} wrong</span>`;
+        top.style.flexWrap = "wrap";
+        const accPart = modAcc !== null ? ` · ${modAcc}%` : "";
+        top.innerHTML = `<span style="font-weight: 600;">${escapeHtml(mod.title)} <span class="topbar-subject">(${CATEGORY_LABELS[mod.category]})</span></span>
+                         <span class="topbar-subject tabular">${stats.solved} / ${stats.total} · ${stats.wrong} wrong${accPart}</span>`;
 
         const line = document.createElement("div");
         line.className = "progress-line";
@@ -1653,18 +2239,67 @@ function renderStats() {
         fill.style.width = `${Math.min(100, (stats.solved / stats.total) * 100)}%`;
         line.appendChild(fill);
 
-        card.appendChild(top);
-        card.appendChild(line);
+        toggleBtn.appendChild(top);
+        toggleBtn.appendChild(line);
+        card.appendChild(toggleBtn);
+
+        if (lessons.length > 0) {
+            const lessonWrap = document.createElement("div");
+            lessonWrap.className = "stats-lesson-list";
+            lessonWrap.style.display = "none";
+
+            lessons.forEach((l) => {
+                const lRow = document.createElement("div");
+                lRow.className = "stats-lesson-row";
+
+                const name = document.createElement("div");
+                name.className = "stats-lesson-name";
+                name.textContent = l.lessonLabel;
+
+                const meta = document.createElement("div");
+                meta.className = "stats-lesson-meta tabular";
+                const accTxt = l.accuracy !== null ? `${l.accuracy}%` : "—";
+                const pillCls = l.accuracy === null ? "" : (l.accuracy < 60 ? "is-low" : (l.accuracy < 80 ? "is-mid" : "is-high"));
+                meta.innerHTML = `<span>${l.solved}/${l.total} solved</span>
+                                  <span class="${l.wrong > 0 ? "fig-wrong" : ""}">${l.wrong} wrong</span>
+                                  <span class="acc-pill ${pillCls}">${accTxt}</span>`;
+
+                lRow.appendChild(name);
+                lRow.appendChild(meta);
+                lessonWrap.appendChild(lRow);
+            });
+
+            toggleBtn.addEventListener("click", () => {
+                const isOpen = lessonWrap.style.display !== "none";
+                lessonWrap.style.display = isOpen ? "none" : "flex";
+                toggleBtn.setAttribute("aria-expanded", String(!isOpen));
+            });
+
+            card.appendChild(lessonWrap);
+        }
+
         listEl.appendChild(card);
     });
 }
 
 /* ---------------- Tools in Question Screen ---------------- */
 
+function toggleQuestionFlag() {
+    const sess = appState.session;
+    if (!sess) return;
+    if (!Array.isArray(sess.flagged)) {
+        sess.flagged = new Array(sess.queue.length).fill(false);
+    }
+    sess.flagged[sess.index] = !sess.flagged[sess.index];
+    updateToolsInPlace();
+    updateMapButtonInPlace(sess.index);
+}
+
 function toggleQuestionFavorite() {
     const sess = appState.session;
     if (!sess) return;
     const q = sess.queue[sess.index];
+    const modKey = q._moduleKey || sess.modKey;
     const favBtn = document.getElementById("tool-fav-btn");
     let turnedOn = false;
     if (appState.store.bookmarked[q._qid]) {
@@ -1673,7 +2308,7 @@ function toggleQuestionFavorite() {
     } else {
         turnedOn = true;
         appState.store.bookmarked[q._qid] = {
-            moduleKey: sess.modKey,
+            moduleKey: modKey,
             q: q.q,
             o: q.o,
             a: q.correctIndex,
@@ -1683,7 +2318,6 @@ function toggleQuestionFavorite() {
     }
     cloud.scheduleSync(appState.store);
     updateToolsInPlace();
-    updateMapButtonInPlace(sess.index);
     if (turnedOn && favBtn) {
         favBtn.classList.remove("is-just-fav");
         void favBtn.offsetWidth;
@@ -1695,6 +2329,7 @@ function saveQuestionNote() {
     const sess = appState.session;
     if (!sess) return;
     const q = sess.queue[sess.index];
+    const modKey = q._moduleKey || sess.modKey;
     const txt = document.getElementById("note-input").value.trim();
     const st = document.getElementById("note-status");
 
@@ -1704,7 +2339,7 @@ function saveQuestionNote() {
     } else {
         appState.store.notes[q._qid] = {
             text: txt,
-            moduleKey: sess.modKey,
+            moduleKey: modKey,
             q: q.q,
             o: q.o,
             a: q.correctIndex,
@@ -1722,6 +2357,7 @@ async function sendQuestionReport() {
     const sess = appState.session;
     if (!sess) return;
     const q = sess.queue[sess.index];
+    const modKey = q._moduleKey || sess.modKey;
     const reason = document.getElementById("report-input").value.trim();
     const st = document.getElementById("report-status");
 
@@ -1735,7 +2371,7 @@ async function sendQuestionReport() {
     st.textContent = "Sending...";
     try {
         await cloud.submitQuestionReport({
-            moduleKey: sess.modKey,
+            moduleKey: modKey,
             questionId: q._qid,
             questionText: q.q,
             reason
@@ -1875,6 +2511,60 @@ function bindEvents() {
         renderHome();
     });
 
+    // Study tracker controls
+    const goalEditBtn = document.getElementById("tracker-goal-edit-btn");
+    const goalEditor = document.getElementById("tracker-goal-editor");
+    const goalInput = document.getElementById("tracker-goal-input");
+    const goalSaveBtn = document.getElementById("tracker-goal-save-btn");
+    if (goalEditBtn && goalEditor && goalInput && goalSaveBtn) {
+        goalEditBtn.addEventListener("click", () => {
+            const open = goalEditor.style.display === "none";
+            goalEditor.style.display = open ? "flex" : "none";
+            if (open) goalInput.focus();
+        });
+        const saveGoal = () => {
+            const val = Math.max(1, Math.min(500, parseInt(goalInput.value, 10) || 30));
+            appState.store.dailyGoal = val;
+            goalEditor.style.display = "none";
+            cloud.scheduleSync(appState.store);
+            renderStudyTracker();
+        };
+        goalSaveBtn.addEventListener("click", saveGoal);
+        goalInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") saveGoal();
+        });
+    }
+
+    const examEditBtn = document.getElementById("tracker-exam-edit-btn");
+    const examEditor = document.getElementById("tracker-exam-editor");
+    const examInput = document.getElementById("tracker-exam-input");
+    const examClearBtn = document.getElementById("tracker-exam-clear-btn");
+    if (examEditBtn && examEditor && examInput && examClearBtn) {
+        examEditBtn.addEventListener("click", () => {
+            const open = examEditor.style.display === "none";
+            examEditor.style.display = open ? "flex" : "none";
+            if (open) examInput.focus();
+        });
+        examInput.addEventListener("change", () => {
+            appState.store.examDate = examInput.value || "";
+            examEditor.style.display = "none";
+            cloud.scheduleSync(appState.store);
+            renderStudyTracker();
+        });
+        examClearBtn.addEventListener("click", () => {
+            appState.store.examDate = "";
+            examInput.value = "";
+            examEditor.style.display = "none";
+            cloud.scheduleSync(appState.store);
+            renderStudyTracker();
+        });
+    }
+
+    const homeWeakBtn = document.getElementById("home-weak-btn");
+    if (homeWeakBtn) homeWeakBtn.addEventListener("click", () => startWeakLessonsSession());
+    const statsWeakBtn = document.getElementById("stats-weak-btn");
+    if (statsWeakBtn) statsWeakBtn.addEventListener("click", () => startWeakLessonsSession());
+
     // Screen 2 controls
     document.getElementById("setup-back-btn").addEventListener("click", () => navigateTo("home"));
     document.getElementById("lesson-search-input").addEventListener("input", (e) => {
@@ -1931,19 +2621,16 @@ function bindEvents() {
         document.getElementById("qmap-drawer").classList.toggle("is-open");
     });
     document.getElementById("q-pause-btn").addEventListener("click", pauseActiveSession);
-    document.getElementById("q-finish-btn").addEventListener("click", finishActiveSession);
+    document.getElementById("q-finish-btn").addEventListener("click", requestFinishSession);
     document.getElementById("q-prev-btn").addEventListener("click", () => {
         if (appState.session && appState.session.index > 0) {
             jumpToQuestion(appState.session.index - 1);
         }
     });
-    document.getElementById("q-next-btn").addEventListener("click", () => {
-        const sess = appState.session;
-        if (!sess) return;
-        if (sess.index + 1 >= sess.queue.length) finishActiveSession();
-        else jumpToQuestion(sess.index + 1);
-    });
+    document.getElementById("q-next-btn").addEventListener("click", handleNextAction);
 
+    const reviewBtn = document.getElementById("tool-review-btn");
+    if (reviewBtn) reviewBtn.addEventListener("click", toggleQuestionFlag);
     document.getElementById("tool-fav-btn").addEventListener("click", toggleQuestionFavorite);
     document.getElementById("tool-note-btn").addEventListener("click", () => {
         const drawer = document.getElementById("note-drawer");
@@ -1975,22 +2662,206 @@ function bindEvents() {
     });
     document.getElementById("send-report-btn").addEventListener("click", sendQuestionReport);
 
-    // Keyboard: 1-8 (4/5+ options) to answer, arrows to navigate
+    // Finish confirm modal
+    const finishModal = document.getElementById("finish-confirm-modal");
+    const finishCancelBtn = document.getElementById("finish-cancel-btn");
+    const finishConfirmBtn = document.getElementById("finish-confirm-btn");
+    const finishJumpBtn = document.getElementById("finish-jump-flagged-btn");
+    if (finishModal && finishCancelBtn && finishConfirmBtn) {
+        finishCancelBtn.addEventListener("click", closeFinishModal);
+        finishConfirmBtn.addEventListener("click", finishActiveSession);
+        finishModal.addEventListener("click", (e) => {
+            if (e.target === finishModal) closeFinishModal();
+        });
+        if (finishJumpBtn) {
+            finishJumpBtn.addEventListener("click", () => {
+                const sess = appState.session;
+                closeFinishModal();
+                if (!sess || !Array.isArray(sess.flagged)) return;
+                const firstFlagged = sess.flagged.findIndex(Boolean);
+                if (firstFlagged >= 0) jumpToQuestion(firstFlagged);
+            });
+        }
+    }
+
+    // Image tap-to-zoom
+    const qImgEl = document.getElementById("q-img");
+    const zoomModal = document.getElementById("img-zoom-modal");
+    const zoomImg = document.getElementById("img-zoom-img");
+    const zoomStage = document.getElementById("img-zoom-stage");
+    const zoomCloseBtn = document.getElementById("img-zoom-close-btn");
+    if (qImgEl) {
+        qImgEl.addEventListener("click", openImageZoom);
+        qImgEl.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                openImageZoom();
+            }
+        });
+    }
+    if (zoomModal && zoomImg && zoomCloseBtn) {
+        zoomCloseBtn.addEventListener("click", closeImageZoom);
+        zoomImg.addEventListener("click", (e) => {
+            e.stopPropagation();
+            zoomImg.classList.toggle("is-zoomed");
+        });
+        zoomModal.addEventListener("click", (e) => {
+            if (e.target === zoomModal || e.target === zoomStage) closeImageZoom();
+        });
+    }
+
+    // Mobile swipe left/right for Next/Prev
+    const qCardEl = document.getElementById("question-card");
+    if (qCardEl) {
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let touchStartTime = 0;
+        let touchValid = false;
+
+        qCardEl.addEventListener("touchstart", (e) => {
+            if (!appState.session || e.touches.length !== 1) {
+                touchValid = false;
+                return;
+            }
+            const t = e.target;
+            if (t && t.closest && t.closest("textarea, input, select, .inline-drawer")) {
+                touchValid = false;
+                return;
+            }
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+            touchStartTime = Date.now();
+            touchValid = true;
+        }, { passive: true });
+
+        qCardEl.addEventListener("touchend", (e) => {
+            if (!touchValid || !appState.session || e.changedTouches.length !== 1) return;
+            touchValid = false;
+            if ((finishModal && !finishModal.hidden) || (zoomModal && !zoomModal.hidden)) return;
+            const sel = window.getSelection ? String(window.getSelection()) : "";
+            if (sel) return;
+
+            const dx = e.changedTouches[0].clientX - touchStartX;
+            const dy = e.changedTouches[0].clientY - touchStartY;
+            const dt = Date.now() - touchStartTime;
+            if (dt > 600 || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+
+            if (dx < 0) {
+                handleNextAction();
+            } else if (appState.session.index > 0) {
+                jumpToQuestion(appState.session.index - 1);
+            }
+        }, { passive: true });
+    }
+
+    // Keyboard: 1-8 / A-H to pick (or strike in strike mode), S to strike, F to favorite, M to review, Enter/Space for Next
     document.addEventListener("keydown", (e) => {
+        if (zoomModal && !zoomModal.hidden) {
+            if (e.key === "Escape") {
+                e.preventDefault();
+                closeImageZoom();
+            }
+            return;
+        }
+        if (finishModal && !finishModal.hidden) {
+            if (e.key === "Escape") {
+                e.preventDefault();
+                closeFinishModal();
+            }
+            return;
+        }
+
         if (!appState.session) return;
-        const tag = document.activeElement && document.activeElement.tagName;
+        const active = document.activeElement;
+        const tag = active && active.tagName;
         if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT") return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+        const sess = appState.session;
+        const keyLower = e.key.toLowerCase();
+
+        if (e.key === "Escape") {
+            if (sess.strikeMode) {
+                sess.strikeMode = false;
+                updateStrikeModeUI();
+            } else {
+                document.getElementById("note-drawer").classList.remove("is-open");
+                document.getElementById("report-drawer").classList.remove("is-open");
+                document.getElementById("qmap-drawer").classList.remove("is-open");
+            }
+            return;
+        }
 
         if (/^[1-8]$/.test(e.key)) {
             const idx = parseInt(e.key, 10) - 1;
-            const btn = document.querySelector(`#q-options-list .option-btn[data-index="${idx}"]`);
-            if (btn && !btn.disabled) btn.click();
-        } else if (e.key === "ArrowRight") {
+            if (sess.strikeMode) {
+                if (idx < sess.queue[sess.index].o.length) toggleStrikeOption(idx);
+            } else {
+                const btn = document.querySelector(`#q-options-list .option-btn[data-index="${idx}"]`);
+                if (btn && !btn.disabled) btn.click();
+            }
+            return;
+        }
+
+        if (/^[a-h]$/.test(keyLower)) {
+            const idx = keyLower.charCodeAt(0) - 97;
+            if (idx < sess.queue[sess.index].o.length) {
+                if (sess.strikeMode) {
+                    toggleStrikeOption(idx);
+                } else {
+                    const btn = document.querySelector(`#q-options-list .option-btn[data-index="${idx}"]`);
+                    if (btn && !btn.disabled) btn.click();
+                }
+            }
+            return;
+        }
+
+        if (keyLower === "s") {
             e.preventDefault();
-            document.getElementById("q-next-btn").click();
+            if (active && active.classList && active.classList.contains("option-btn")) {
+                const idx = parseInt(active.dataset.index, 10);
+                if (!Number.isNaN(idx)) toggleStrikeOption(idx);
+            } else {
+                sess.strikeMode = !sess.strikeMode;
+                updateStrikeModeUI();
+            }
+            return;
+        }
+
+        if (keyLower === "f") {
+            e.preventDefault();
+            toggleQuestionFavorite();
+            return;
+        }
+
+        if (keyLower === "m") {
+            e.preventDefault();
+            toggleQuestionFlag();
+            return;
+        }
+
+        if (e.key === "Enter" || e.key === " ") {
+            const isSecondaryBtn = active && active.closest && (
+                active.closest(".tools-row") ||
+                active.closest(".q-top-right") ||
+                active.closest("#qmap-drawer") ||
+                active.closest(".inline-drawer") ||
+                active.id === "q-prev-btn" ||
+                active.id === "q-img" ||
+                active.classList.contains("option-strike-btn")
+            );
+            if (isSecondaryBtn) return;
+            e.preventDefault();
+            handleNextAction();
+            return;
+        }
+
+        if (e.key === "ArrowRight") {
+            e.preventDefault();
+            handleNextAction();
         } else if (e.key === "ArrowLeft") {
             e.preventDefault();
-            if (appState.session.index > 0) document.getElementById("q-prev-btn").click();
+            if (sess.index > 0) document.getElementById("q-prev-btn").click();
         }
     });
 
@@ -2016,6 +2887,10 @@ function bindEvents() {
     document.getElementById("res-same-settings-btn").addEventListener("click", () => {
         const rec = appState.results;
         if (!rec) return;
+        if (rec.modKey === "weak_lessons") {
+            startWeakLessonsSession();
+            return;
+        }
         const mod = YEAR5_MODULES.find((m) => m.key === rec.modKey);
         if (mod) openSessionSetup(mod, { ...rec.settings });
     });
@@ -2043,7 +2918,7 @@ function bindEvents() {
                 }
             }
         };
-    } catch (_) {}
+    } catch (_) { }
 }
 
 bindEvents();
