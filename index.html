@@ -22,34 +22,35 @@
     </script>
 </head>
 <body>
+    <!-- Main Top Nav (Full Width) -->
+    <header class="topbar" id="main-topbar">
+        <div class="brand-wrap">
+            <button type="button" class="topbar-title" id="brand-home-btn">Solvey</button>
+        </div>
+
+        <nav class="main-nav" aria-label="Study sections" id="main-nav">
+            <button type="button" class="text-link is-active" data-nav="home">Subjects</button>
+            <button type="button" class="text-link" data-nav="mistakes">Mistakes</button>
+            <button type="button" class="text-link" data-nav="favorites">Favorites</button>
+            <button type="button" class="text-link" data-nav="history">History</button>
+            <button type="button" class="text-link" data-nav="stats">Stats</button>
+        </nav>
+
+        <div class="topbar-actions">
+            <label class="sr-only" for="theme-select">Color theme</label>
+            <select id="theme-select" class="theme-select" aria-label="Color theme">
+                <option value="light">Light</option>
+                <option value="charcoal">Charcoal</option>
+                <option value="black">Black</option>
+                <option value="navy">Dark blue</option>
+            </select>
+            <button type="button" class="topbar-auth-btn" id="topbar-signin-btn">Sign in with Google</button>
+            <span class="topbar-user-label" id="topbar-user-label" style="display: none;"></span>
+            <button type="button" class="topbar-auth-btn" id="topbar-signout-btn" style="display: none;">Sign out</button>
+        </div>
+    </header>
+
     <div class="desk-shell" id="app-shell">
-        <!-- Main Top Nav (56px) -->
-        <header class="topbar" id="main-topbar">
-            <div class="brand-wrap">
-                <button type="button" class="topbar-title" id="brand-home-btn">Solvey</button>
-            </div>
-
-            <nav class="main-nav" aria-label="Study sections" id="main-nav">
-                <button type="button" class="text-link is-active" data-nav="home">Subjects</button>
-                <button type="button" class="text-link" data-nav="mistakes">Mistakes</button>
-                <button type="button" class="text-link" data-nav="favorites">Favorites</button>
-                <button type="button" class="text-link" data-nav="history">History</button>
-                <button type="button" class="text-link" data-nav="stats">Stats</button>
-            </nav>
-
-            <div class="topbar-actions">
-                <label class="sr-only" for="theme-select">Color theme</label>
-                <select id="theme-select" class="theme-select" aria-label="Color theme">
-                    <option value="light">Light</option>
-                    <option value="charcoal">Charcoal</option>
-                    <option value="black">Black</option>
-                    <option value="navy">Dark blue</option>
-                </select>
-                <button type="button" class="topbar-auth-btn" id="topbar-signin-btn">Sign in with Google</button>
-                <span class="topbar-user-label" id="topbar-user-label" style="display: none;"></span>
-                <button type="button" class="topbar-auth-btn" id="topbar-signout-btn" style="display: none;">Sign out</button>
-            </div>
-        </header>
 
         <!-- Firebase Setup Notice (shown only if config missing) -->
         <section class="quiet-panel" id="firebase-setup-panel" style="display: none;">

@@ -96,7 +96,7 @@ function setView(viewId) {
     if (target) target.classList.add("is-active");
 
     const isQuestion = viewId === "view-question";
-    document.getElementById("main-topbar").style.display = isQuestion ? "none" : "flex";
+    document.getElementById("main-topbar").style.display = isQuestion ? "none" : "";
     const shell = document.getElementById("app-shell");
     shell.classList.toggle("is-question-shell", isQuestion);
 }
