@@ -328,6 +328,12 @@ a:hover {
     align-items: center;
 }
 
+.topbar-logo {
+    display: block;
+    height: 30px;
+    width: auto;
+}
+
 .topbar-subject {
     font-size: 13px;
     font-weight: 500;
@@ -2926,6 +2932,21 @@ a:hover {
 @media (max-width: 640px) {
     .topbar {
         padding: 10px 16px 0;
+        gap: 6px 8px;
+    }
+
+    .topbar-logo {
+        height: 24px;
+    }
+
+    .topbar-actions {
+        gap: 6px;
+    }
+
+    .theme-select,
+    .topbar-auth-btn {
+        padding: 0 9px;
+        font-size: 13px;
     }
 
     .main-nav {
