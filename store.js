@@ -32,6 +32,7 @@ const STORAGE_KEY = "solvey_desk_state_v1";
 export function defaultUserData() {
     return {
         answered: {},         // { qId: 'correct' | 'wrong' }
+        wrongAnswers: {},     // { qId: { chosenIndex, chosenText, moduleKey, updatedAt } }
         wrongCounts: {},      // { qId: number }
         attemptCounts: {},    // { qId: number }
         bookmarked: {},       // { qId: { moduleKey, q, o, a, explanation, chapter } | true }
@@ -160,6 +161,7 @@ export function createCloudBridge({ onUserChanged, onDataMerged }) {
                         email: bridge.user.email || "",
                         displayName: bridge.user.displayName || "",
                         answered: storeData.answered || {},
+                        wrongAnswers: storeData.wrongAnswers || {},
                         wrongCounts: storeData.wrongCounts || {},
                         attemptCounts: storeData.attemptCounts || {},
                         bookmarked: storeData.bookmarked || {},

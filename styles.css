@@ -1778,14 +1778,14 @@ a:hover {
 }
 
 .explanation-block {
-    margin-top: 16px;
-    padding: 16px;
+    margin-top: 18px;
+    padding: 20px;
     border: 1px solid var(--border);
     border-radius: 12px;
     background-color: var(--option);
     color: var(--text);
-    font-size: 15px;
-    line-height: 1.6;
+    font-size: 17.5px;
+    line-height: 1.7;
     overflow-wrap: anywhere;
     scroll-margin-bottom: 96px;
     display: none;
@@ -1797,28 +1797,42 @@ a:hover {
 
 .explanation-label {
     display: block;
-    font-size: 12px;
+    font-size: 13.5px;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--muted);
-    margin: 0 0 6px;
+    margin: 0 0 10px;
 }
 
 #q-explanation-text,
+.explanation-body,
 .review-explanation {
-    white-space: pre-wrap;
     unicode-bidi: plaintext;
     overflow-wrap: anywhere;
     margin: 0;
 }
 
+.exp-para {
+    margin: 0 0 12px;
+}
+
+.exp-para:last-child {
+    margin-bottom: 0;
+}
+
+.exp-sec-label {
+    color: var(--heading);
+    font-weight: 700;
+}
+
 .review-explanation {
-    margin-top: 10px;
-    padding-top: 10px;
+    margin-top: 12px;
+    padding-top: 12px;
     border-top: 1px solid var(--border);
-    font-size: 14px;
-    color: var(--muted);
+    font-size: 15.5px;
+    line-height: 1.65;
+    color: var(--text);
 }
 
 .inline-drawer {
@@ -2474,6 +2488,94 @@ a:hover {
     border-inline-start: 4px solid var(--skip);
 }
 
+/* MISTAKES FULL QUESTION CARDS */
+.mistakes-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.mistakes-filter-select {
+    width: 240px;
+    max-width: 100%;
+}
+
+.mistakes-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+    margin-top: 20px;
+}
+
+.mistakes-group {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.mistakes-group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--divider);
+}
+
+.mistakes-group-title {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 700;
+    color: var(--heading);
+}
+
+.mistakes-group-meta {
+    margin-top: 2px;
+    font-size: 13.5px;
+    color: var(--muted);
+}
+
+.mistakes-cards-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.mistake-q-card {
+    max-width: 780px;
+}
+
+.mistake-exam-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background-color: var(--option);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.option-btn.is-static {
+    cursor: default;
+}
+
+.option-btn.is-static:hover {
+    border-color: var(--border);
+}
+
+.option-btn.is-static.is-correct:hover {
+    border-color: var(--correct);
+}
+
+.option-btn.is-static.is-wrong:hover {
+    border-color: var(--wrong);
+}
+
 /* Compatibility classes for uploader.html */
 .home-intro {
     margin-bottom: var(--sp-2);
@@ -2603,6 +2705,15 @@ a:hover {
     .question-card {
         padding: 18px;
         border-radius: 16px;
+    }
+
+    .explanation-block {
+        font-size: 16px;
+        padding: 18px;
+    }
+
+    .mistakes-filter-select {
+        width: 100%;
     }
 
     .question-card-divider {

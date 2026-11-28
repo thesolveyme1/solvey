@@ -496,9 +496,15 @@
         <!-- SCREEN 5C: MISTAKES BY SUBJECT -->
         <section id="view-mistakes" class="view">
             <div class="home-controls">
-                <h1 class="setup-title" style="margin: 0;">Mistakes by subject</h1>
+                <h1 class="setup-title" style="margin: 0;">Mistakes</h1>
+                <div class="mistakes-toolbar">
+                    <label class="sr-only" for="mistakes-subject-filter">Filter mistakes by subject</label>
+                    <select id="mistakes-subject-filter" class="flat-select mistakes-filter-select" aria-label="Filter mistakes by subject">
+                        <option value="all">All subjects</option>
+                    </select>
+                </div>
             </div>
-            <div class="stack-list" id="mistakes-list"></div>
+            <div class="mistakes-groups" id="mistakes-list"></div>
             <p class="status-note" id="mistakes-empty"></p>
         </section>
 

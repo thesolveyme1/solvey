@@ -40,7 +40,8 @@ const appState = {
     session: null,       // active quiz session
     results: null,       // current viewed session result
     resultsFilter: "all",
-    timerInterval: null
+    timerInterval: null,
+    autoFinishTimer: null
 };
 
 const cloud = createCloudBridge({
@@ -48,6 +49,14 @@ const cloud = createCloudBridge({
     onDataMerged: (remote) => {
         const s = appState.store;
         if (remote.answered) s.answered = Object.assign({}, remote.answered, s.answered);
+        if (remote.wrongAnswers) {
+            s.wrongAnswers = Object.assign({}, remote.wrongAnswers, s.wrongAnswers || {});
+            for (const qid of Object.keys(s.wrongAnswers)) {
+                if (s.answered && s.answered[qid] === "correct") {
+                    delete s.wrongAnswers[qid];
+                }
+            }
+        }
         if (remote.wrongCounts) s.wrongCounts = Object.assign({}, remote.wrongCounts, s.wrongCounts);
         if (remote.attemptCounts) s.attemptCounts = Object.assign({}, remote.attemptCounts, s.attemptCounts);
         if (remote.bookmarked) s.bookmarked = Object.assign({}, remote.bookmarked, s.bookmarked);
@@ -88,7 +97,15 @@ const cloud = createCloudBridge({
 
 /* ---------------- Navigation & Topbar ---------------- */
 
+function clearAutoFinishTimer() {
+    if (appState.autoFinishTimer) {
+        clearTimeout(appState.autoFinishTimer);
+        appState.autoFinishTimer = null;
+    }
+}
+
 function setView(viewId) {
+    clearAutoFinishTimer();
     closeFinishModal();
     closeImageZoom();
     document.querySelectorAll(".view").forEach((el) => el.classList.remove("is-active"));
@@ -211,7 +228,9 @@ async function preloadAllModules() {
     );
     renderHome();
     populateFavoritesSubjectFilter();
+    populateMistakesSubjectFilter();
     if (appState.activeNav === "stats") renderStats();
+    if (appState.activeNav === "mistakes") renderMistakes();
 }
 
 function getModuleStats(mod) {
@@ -1557,11 +1576,10 @@ function renderCurrentQuestion() {
     const expText = document.getElementById("q-explanation-text");
     const cleanExp = (q.explanation || "").trim();
     if (revealed && cleanExp) {
-        expText.textContent = cleanExp;
-        expText.setAttribute("dir", hasArabic(cleanExp) ? "rtl" : "ltr");
+        renderFormattedExplanation(expText, cleanExp);
         expBlock.classList.add("is-visible");
     } else {
-        expText.textContent = "";
+        expText.innerHTML = "";
         expBlock.classList.remove("is-visible");
     }
 
@@ -1693,14 +1711,52 @@ function updateOptionStatesInPlace(animateNew = false) {
     const expText = document.getElementById("q-explanation-text");
     const cleanExp = (q.explanation || "").trim();
     if (revealed && cleanExp) {
-        expText.textContent = cleanExp;
-        expText.setAttribute("dir", hasArabic(cleanExp) ? "rtl" : "ltr");
+        renderFormattedExplanation(expText, cleanExp);
         expBlock.classList.add("is-visible");
     } else {
-        expText.textContent = "";
+        expText.innerHTML = "";
         expBlock.classList.remove("is-visible");
     }
     updateMapButtonInPlace(sess.index);
+}
+
+const EXP_SECTION_LABEL_RE = /(Pathophysiology:|Clinical Significance:|Clinical Features:|Clinical Pearls?:|Diagnosis:|Differential Diagnosis:|Management:|Pharmacology:|Mechanism of Action:|Mechanism:|Epidemiology:|Treatment:|Treat:|Anatomy:|Physiology:|Pathogenesis:|Etiology:|Complications:|Presentation:|Investigations:|Workup:|Imaging:|Risk [Ff]actors:|Prognosis:|Prevention:|Key [Pp]oints:|Key [Cc]linical [Pp]oints:|Key [Ff]eatures include:|Key [Cc]haracteristics include:|Why [Oo]ther[^:]{0,24}:|Note:|On [Ee]xamination:|On [Ee]xam:)/g;
+
+function renderFormattedExplanation(container, rawText) {
+    if (!container) return;
+    container.innerHTML = "";
+    const normalized = String(rawText || "").replace(/\r\n/g, "\n").trim();
+    if (!normalized) return;
+
+    container.setAttribute("dir", hasArabic(normalized) ? "rtl" : "ltr");
+
+    // Break before known clinical/medical section labels when preceded by text on the same line
+    const withBreaks = normalized
+        .replace(EXP_SECTION_LABEL_RE, "\n\n$1")
+        .replace(/^\n+/, "")
+        .replace(/\n{3,}/g, "\n\n");
+
+    const paragraphs = withBreaks.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+    const leadingLabelRe = /^([A-Z][A-Za-z0-9 &\/-]{1,34}:)\s*(.*)$/;
+
+    paragraphs.forEach((para) => {
+        const pEl = document.createElement("p");
+        pEl.className = "exp-para";
+        pEl.setAttribute("dir", hasArabic(para) ? "rtl" : "ltr");
+        const m = para.match(leadingLabelRe);
+        if (m) {
+            const strong = document.createElement("strong");
+            strong.className = "exp-sec-label";
+            strong.textContent = m[1];
+            pEl.appendChild(strong);
+            if (m[2]) {
+                pEl.appendChild(document.createTextNode(" " + m[2]));
+            }
+        } else {
+            pEl.textContent = para;
+        }
+        container.appendChild(pEl);
+    });
 }
 
 function toggleStrikeOption(optIdx) {
@@ -1736,6 +1792,19 @@ function handleOptionSelect(optIdx) {
     if (isLearning && wasUnanswered) {
         const isCorrect = optIdx === q.correctIndex;
         appState.store.answered[q._qid] = isCorrect ? "correct" : "wrong";
+        if (!appState.store.wrongAnswers || typeof appState.store.wrongAnswers !== "object") {
+            appState.store.wrongAnswers = {};
+        }
+        if (isCorrect) {
+            delete appState.store.wrongAnswers[q._qid];
+        } else {
+            appState.store.wrongAnswers[q._qid] = {
+                chosenIndex: optIdx,
+                chosenText: q.o[optIdx] || "",
+                moduleKey: q._moduleKey || sess.modKey,
+                updatedAt: Date.now()
+            };
+        }
         appState.store.attemptCounts[q._qid] = (appState.store.attemptCounts[q._qid] || 0) + 1;
         if (!isCorrect) {
             appState.store.wrongCounts[q._qid] = (appState.store.wrongCounts[q._qid] || 0) + 1;
@@ -1756,6 +1825,28 @@ function handleOptionSelect(optIdx) {
                 expBlock.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "nearest" });
             });
         }
+    }
+
+    const isLastRegular = !sess.reviewSkippedMode && sess.index === sess.queue.length - 1;
+    const isLastReview = sess.reviewSkippedMode && findNextPendingIndex(sess, sess.index) === -1;
+    if ((isLastRegular || isLastReview) && (isLearning ? wasUnanswered : true)) {
+        clearAutoFinishTimer();
+        const delay = isLearning ? 450 : 120;
+        appState.autoFinishTimer = setTimeout(() => {
+            appState.autoFinishTimer = null;
+            triggerEndOfQuizAfterAnswer();
+        }, delay);
+    }
+}
+
+function triggerEndOfQuizAfterAnswer() {
+    const sess = appState.session;
+    if (!sess) return;
+    const { skipped, unanswered } = getPendingQuestionIndices(sess);
+    if (skipped.length > 0 || unanswered.length > 0) {
+        requestFinishSession();
+    } else {
+        finishActiveSession();
     }
 }
 
@@ -1784,6 +1875,7 @@ function skipCurrentQuestion() {
 }
 
 function jumpToQuestion(targetIndex) {
+    clearAutoFinishTimer();
     const sess = appState.session;
     if (!sess || targetIndex < 0 || targetIndex >= sess.queue.length) return;
     sess.index = targetIndex;
@@ -1804,6 +1896,7 @@ function jumpToQuestion(targetIndex) {
 }
 
 function pauseActiveSession() {
+    clearAutoFinishTimer();
     const sess = appState.session;
     if (!sess) return;
     stopSessionTimer();
@@ -1823,6 +1916,7 @@ function pauseActiveSession() {
 }
 
 function finishActiveSession() {
+    clearAutoFinishTimer();
     const sess = appState.session;
     if (!sess) return;
     stopSessionTimer();
@@ -1831,6 +1925,10 @@ function finishActiveSession() {
     let wrong = 0;
     let skipped = 0;
     let examAnswered = 0;
+
+    if (!appState.store.wrongAnswers || typeof appState.store.wrongAnswers !== "object") {
+        appState.store.wrongAnswers = {};
+    }
 
     sess.queue.forEach((q, idx) => {
         const ans = sess.answers[idx];
@@ -1846,6 +1944,16 @@ function finishActiveSession() {
         if (sess.settings.mode === "exam") {
             examAnswered++;
             appState.store.answered[q._qid] = isCorrect ? "correct" : "wrong";
+            if (isCorrect) {
+                delete appState.store.wrongAnswers[q._qid];
+            } else {
+                appState.store.wrongAnswers[q._qid] = {
+                    chosenIndex: ans,
+                    chosenText: q.o[ans] || "",
+                    moduleKey: q._moduleKey || sess.modKey,
+                    updatedAt: Date.now()
+                };
+            }
             appState.store.attemptCounts[q._qid] = (appState.store.attemptCounts[q._qid] || 0) + 1;
             if (!isCorrect) {
                 appState.store.wrongCounts[q._qid] = (appState.store.wrongCounts[q._qid] || 0) + 1;
@@ -1905,6 +2013,7 @@ function findNextPendingIndex(sess, afterIndex) {
 }
 
 function requestFinishSession() {
+    clearAutoFinishTimer();
     const sess = appState.session;
     if (!sess) return;
     const modal = document.getElementById("finish-confirm-modal");
@@ -1920,6 +2029,11 @@ function requestFinishSession() {
     const pendingCount = skippedCount + unansweredCount;
     const flaggedCount = (sess.flagged || []).filter(Boolean).length;
     const answered = total - pendingCount;
+
+    if (pendingCount === 0 && flaggedCount === 0) {
+        finishActiveSession();
+        return;
+    }
 
     const titleEl = document.getElementById("finish-confirm-title");
     const summaryEl = document.getElementById("finish-confirm-summary");
@@ -1998,12 +2112,15 @@ function closeFinishModal() {
     if (modal) modal.hidden = true;
 }
 
-function openImageZoom() {
+function openImageZoom(srcOverride = null) {
     const srcEl = document.getElementById("q-img");
     const modal = document.getElementById("img-zoom-modal");
     const zoomImg = document.getElementById("img-zoom-img");
-    if (!srcEl || !srcEl.getAttribute("src") || !modal || !zoomImg) return;
-    zoomImg.src = srcEl.src;
+    const targetSrc = typeof srcOverride === "string" && srcOverride
+        ? srcOverride
+        : (srcEl && srcEl.getAttribute("src") ? srcEl.src : "");
+    if (!targetSrc || !modal || !zoomImg) return;
+    zoomImg.src = targetSrc;
     zoomImg.classList.remove("is-zoomed");
     modal.hidden = false;
     const closeBtn = document.getElementById("img-zoom-close-btn");
@@ -2171,8 +2288,7 @@ function renderResultsReviewList() {
         if (cleanRevExp) {
             const exp = document.createElement("div");
             exp.className = "review-explanation";
-            exp.setAttribute("dir", hasArabic(cleanRevExp) ? "rtl" : "ltr");
-            exp.textContent = cleanRevExp;
+            renderFormattedExplanation(exp, cleanRevExp);
             card.appendChild(exp);
         }
 
@@ -2382,54 +2498,293 @@ function renderFavorites() {
     });
 }
 
+function populateMistakesSubjectFilter() {
+    const sel = document.getElementById("mistakes-subject-filter");
+    if (!sel) return;
+    const current = sel.value || "all";
+    sel.innerHTML = `<option value="all">All subjects</option>`;
+    const seen = new Set();
+    YEAR5_MODULES.forEach((m) => {
+        const sid = m.subjectKey || m.title;
+        if (seen.has(sid)) return;
+        seen.add(sid);
+        const opt = document.createElement("option");
+        opt.value = sid;
+        opt.textContent = m.title;
+        sel.appendChild(opt);
+    });
+    sel.value = Array.from(sel.options).some((o) => o.value === current) ? current : "all";
+}
+
+function resolveWrongChoiceIndex(q, qid) {
+    const opts = Array.isArray(q.o) ? q.o : [];
+    const correctIndex = getQuestionCorrectIndex(q);
+    const saved = appState.store.wrongAnswers && appState.store.wrongAnswers[qid];
+    if (saved) {
+        if (saved.chosenText) {
+            const matchByText = opts.findIndex((o, i) => i !== correctIndex && String(o).trim() === String(saved.chosenText).trim());
+            if (matchByText >= 0) return matchByText;
+        }
+        if (typeof saved.chosenIndex === "number" && saved.chosenIndex >= 0 && saved.chosenIndex < opts.length && saved.chosenIndex !== correctIndex) {
+            return saved.chosenIndex;
+        }
+    }
+    const hist = appState.store.history || [];
+    for (const h of hist) {
+        if (!Array.isArray(h.queue) || !Array.isArray(h.answers)) continue;
+        const pos = h.queue.findIndex((hq) => hq._qid === qid);
+        if (pos >= 0) {
+            const ans = h.answers[pos];
+            if (ans !== null && ans !== undefined && ans !== h.queue[pos].correctIndex) {
+                const chosenText = h.queue[pos].o && h.queue[pos].o[ans];
+                if (chosenText) {
+                    const matchIdx = opts.findIndex((o, i) => i !== correctIndex && String(o).trim() === String(chosenText).trim());
+                    if (matchIdx >= 0) return matchIdx;
+                }
+                if (ans >= 0 && ans < opts.length && ans !== correctIndex) return ans;
+            }
+        }
+    }
+    return -1;
+}
+
+function getShortModuleLabel(mod) {
+    const shortMap = {
+        "Anesthesia & Critical Care": "Anesthesia",
+        "Obstetrics & Gynecology": "OBGYN",
+        "Orthopedic Surgery": "Orthopedics",
+        "Toxicology & Emergency Medicine": "Toxicology"
+    };
+    const base = shortMap[mod.title] || mod.title;
+    return `${base}, ${CATEGORY_LABELS[mod.category] || mod.category}`;
+}
+
+function practiceSubjectMistakes(group) {
+    if (!group || !group.items.length) return;
+    const queue = orderQuestions(
+        group.items.map((it) => ({
+            ...it.raw,
+            _qid: it.qid,
+            _moduleKey: it.mod.key,
+            _chapter: it.raw._chapter || ""
+        })),
+        "hardest"
+    ).map((q) => prepareQuestionForSession(q, false));
+
+    if (!queue.length) return;
+    const primaryMod = group.items[0].mod;
+    const settings = {
+        source: "mistakes",
+        countType: String(queue.length),
+        customCount: queue.length,
+        order: "hardest",
+        mode: "learning",
+        timerType: "off",
+        timerValue: 60,
+        shuffleOptions: false
+    };
+
+    appState.session = normalizeSessionState({
+        id: `sess_${Date.now()}`,
+        modKey: primaryMod.key,
+        modTitle: `${group.title} · Mistakes`,
+        settings,
+        queue,
+        answers: new Array(queue.length).fill(null),
+        struck: queue.map(() => []),
+        flagged: new Array(queue.length).fill(false),
+        skipped: new Array(queue.length).fill(false),
+        index: 0,
+        elapsedSec: 0,
+        qTimeLeft: 0,
+        sessionTimeLeft: 0,
+        reviewSkippedMode: false,
+        strikeMode: false
+    });
+    saveActiveSessionDraft();
+    openQuestionScreen();
+}
+
 function renderMistakes() {
     const listEl = document.getElementById("mistakes-list");
     const emptyEl = document.getElementById("mistakes-empty");
+    const filterSel = document.getElementById("mistakes-subject-filter");
+    if (!listEl || !emptyEl) return;
+
+    populateMistakesSubjectFilter();
+    const selectedSubject = filterSel ? filterSel.value || "all" : "all";
     listEl.innerHTML = "";
 
-    let any = false;
-    YEAR5_MODULES.forEach((mod) => {
-        const stats = getModuleStats(mod);
-        if (stats.wrong === 0) return;
-        any = true;
+    const bySubject = new Map();
+    const subjectOrder = [];
 
-        const row = document.createElement("div");
-        row.className = "desk-row-card";
+    YEAR5_MODULES.forEach((mod) => {
+        const tree = appState.modulesCache[mod.key];
+        if (!tree) return;
+        const sid = mod.subjectKey || mod.title;
+        const qs = extractQuestions(tree);
+        for (const q of qs) {
+            const qid = getQuestionId(q, mod.key);
+            if (appState.store.answered[qid] !== "wrong") continue;
+            if (!bySubject.has(sid)) {
+                bySubject.set(sid, { subjectId: sid, title: mod.title, items: [] });
+                subjectOrder.push(sid);
+            }
+            bySubject.get(sid).items.push({ qid, mod, raw: q });
+        }
+    });
+
+    const visibleGroups = subjectOrder
+        .map((sid) => bySubject.get(sid))
+        .filter((grp) => selectedSubject === "all" || grp.subjectId === selectedSubject);
+
+    if (!visibleGroups.length) {
+        emptyEl.textContent = subjectOrder.length > 0
+            ? "No mistakes in the selected subject."
+            : "No mistakes recorded across subjects.";
+        return;
+    }
+    emptyEl.textContent = "";
+
+    visibleGroups.forEach((grp) => {
+        const groupSec = document.createElement("section");
+        groupSec.className = "mistakes-group";
+
+        const header = document.createElement("div");
+        header.className = "mistakes-group-header";
 
         const left = document.createElement("div");
-        const title = document.createElement("div");
-        title.style.fontWeight = "600";
-        title.textContent = `${mod.title} · ${CATEGORY_LABELS[mod.category]}`;
-        const sub = document.createElement("div");
-        sub.className = "status-note tabular fig-wrong";
-        sub.style.marginTop = "2px";
-        sub.textContent = `${stats.wrong} wrong answers`;
+        const title = document.createElement("h2");
+        title.className = "mistakes-group-title";
+        title.textContent = grp.title;
+        const meta = document.createElement("div");
+        meta.className = "mistakes-group-meta tabular fig-wrong";
+        meta.textContent = `${grp.items.length} wrong ${grp.items.length === 1 ? "question" : "questions"}`;
         left.appendChild(title);
-        left.appendChild(sub);
+        left.appendChild(meta);
 
         const practiceBtn = document.createElement("button");
         practiceBtn.type = "button";
-        practiceBtn.className = "flat-btn";
-        practiceBtn.textContent = "Review mistakes";
-        practiceBtn.addEventListener("click", () => {
-            openSessionSetup(mod, {
-                source: "mistakes",
-                countType: "all",
-                customCount: 20,
-                order: "hardest",
-                mode: "learning",
-                timerType: "off",
-                timerValue: 60,
-                shuffleOptions: false
+        practiceBtn.className = "flat-btn is-primary";
+        practiceBtn.textContent = "Practice these mistakes";
+        practiceBtn.addEventListener("click", () => practiceSubjectMistakes(grp));
+
+        header.appendChild(left);
+        header.appendChild(practiceBtn);
+        groupSec.appendChild(header);
+
+        const stack = document.createElement("div");
+        stack.className = "mistakes-cards-stack";
+
+        grp.items.forEach(({ qid, mod, raw }) => {
+            const card = document.createElement("article");
+            card.className = "question-card mistake-q-card";
+
+            const metaRow = document.createElement("div");
+            metaRow.className = "question-meta-row";
+            const chapSpan = document.createElement("span");
+            chapSpan.textContent = raw._chapter || "";
+            const examBadge = document.createElement("span");
+            examBadge.className = "mistake-exam-badge";
+            examBadge.textContent = getShortModuleLabel(mod);
+            metaRow.appendChild(chapSpan);
+            metaRow.appendChild(examBadge);
+            card.appendChild(metaRow);
+
+            const stem = document.createElement("h3");
+            stem.className = "question-stem";
+            stem.setAttribute("dir", hasArabic(raw.q) ? "rtl" : "ltr");
+            stem.textContent = raw.q || "";
+            card.appendChild(stem);
+
+            const imgSrc = resolveMediaPath(raw.img);
+            if (imgSrc) {
+                const media = document.createElement("div");
+                media.className = "question-media";
+                const img = document.createElement("img");
+                img.src = imgSrc;
+                img.alt = "Question figure";
+                img.loading = "lazy";
+                img.tabIndex = 0;
+                img.setAttribute("role", "button");
+                img.setAttribute("aria-label", "Zoom question image");
+                img.addEventListener("click", () => openImageZoom(img.src));
+                img.addEventListener("keydown", (e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openImageZoom(img.src);
+                    }
+                });
+                const hint = document.createElement("span");
+                hint.className = "q-media-hint";
+                hint.textContent = "Tap image to zoom";
+                media.appendChild(img);
+                media.appendChild(hint);
+                card.appendChild(media);
+            }
+
+            const opts = Array.isArray(raw.o) ? raw.o : [];
+            const correctIdx = getQuestionCorrectIndex(raw);
+            const wrongIdx = resolveWrongChoiceIndex(raw, qid);
+
+            const optsList = document.createElement("ul");
+            optsList.className = "options-list";
+
+            opts.forEach((optText, idx) => {
+                const li = document.createElement("li");
+                li.className = "option-row";
+
+                const optDiv = document.createElement("div");
+                optDiv.className = "option-btn is-static";
+                optDiv.setAttribute("dir", hasArabic(optText) ? "rtl" : "ltr");
+
+                const letter = document.createElement("span");
+                letter.className = "option-letter";
+                letter.textContent = OPTION_LETTERS[idx] || String(idx + 1);
+
+                const textSpan = document.createElement("span");
+                textSpan.className = "option-text";
+                textSpan.textContent = optText;
+
+                const fb = document.createElement("span");
+                fb.className = "option-feedback";
+                if (idx === correctIdx) {
+                    optDiv.classList.add("is-correct");
+                    fb.innerHTML = `<svg class="q-icon" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"></path></svg><span class="option-feedback-label">Correct</span>`;
+                } else if (idx === wrongIdx) {
+                    optDiv.classList.add("is-wrong");
+                    fb.innerHTML = `<svg class="q-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"></path></svg><span class="option-feedback-label">Your answer</span>`;
+                }
+
+                optDiv.appendChild(letter);
+                optDiv.appendChild(textSpan);
+                optDiv.appendChild(fb);
+                li.appendChild(optDiv);
+                optsList.appendChild(li);
             });
+            card.appendChild(optsList);
+
+            const cleanExp = (raw.explanation || raw.exp || raw.e || "").trim();
+            if (cleanExp) {
+                const expBlock = document.createElement("div");
+                expBlock.className = "explanation-block is-visible";
+                const expLbl = document.createElement("span");
+                expLbl.className = "explanation-label";
+                expLbl.textContent = "Explanation";
+                const expBody = document.createElement("div");
+                expBody.className = "explanation-body";
+                renderFormattedExplanation(expBody, cleanExp);
+                expBlock.appendChild(expLbl);
+                expBlock.appendChild(expBody);
+                card.appendChild(expBlock);
+            }
+
+            stack.appendChild(card);
         });
 
-        row.appendChild(left);
-        row.appendChild(practiceBtn);
-        listEl.appendChild(row);
+        groupSec.appendChild(stack);
+        listEl.appendChild(groupSec);
     });
-
-    emptyEl.textContent = any ? "" : "No mistakes recorded across subjects.";
 }
 
 function renderStats() {
@@ -3228,6 +3583,8 @@ function bindEvents() {
     });
     document.getElementById("fav-search-input").addEventListener("input", renderFavorites);
     document.getElementById("fav-subject-filter").addEventListener("change", renderFavorites);
+    const mistakesFilter = document.getElementById("mistakes-subject-filter");
+    if (mistakesFilter) mistakesFilter.addEventListener("change", renderMistakes);
 
     // Live sync from Uploader
     try {
