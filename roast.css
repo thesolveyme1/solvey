@@ -16,8 +16,8 @@
     border: 1px solid var(--border);
     border-radius: 14px;
     box-shadow: var(--shadow);
-    padding: 18px 20px;
-    margin-bottom: 20px;
+    padding: 20px;
+    margin-bottom: 24px;
     display: flex;
     flex-direction: column;
     gap: 14px;

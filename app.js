@@ -172,15 +172,15 @@ function updateAuthUI() {
     if (cloud.bridge.user) {
         signInBtn.style.display = "none";
         userLbl.textContent = cloud.bridge.user.displayName || cloud.bridge.user.email || "Signed in";
-        userLbl.style.display = "inline";
-        signOutBtn.style.display = "inline";
+        userLbl.style.display = "inline-flex";
+        signOutBtn.style.display = "inline-flex";
         authPanel.style.display = "none";
     } else {
-        signInBtn.style.display = "inline";
+        signInBtn.style.display = "inline-flex";
         userLbl.style.display = "none";
         signOutBtn.style.display = "none";
         const dismissed = sessionStorage.getItem("solvey_dismiss_auth") === "1";
-        authPanel.style.display = dismissed ? "none" : "block";
+        authPanel.style.display = dismissed ? "none" : "flex";
     }
 }
 
@@ -537,9 +537,15 @@ function renderStudyTracker() {
 
     const goalText = document.getElementById("tracker-goal-text");
     const goalBar = document.getElementById("tracker-goal-bar");
+    const goalSub = document.getElementById("tracker-goal-sub");
     const goalInput = document.getElementById("tracker-goal-input");
-    if (goalText) goalText.textContent = `${solvedToday} / ${goal}`;
+    if (goalText) goalText.textContent = `${solvedToday} / ${goal} questions`;
     if (goalBar) goalBar.style.width = `${Math.min(100, (solvedToday / goal) * 100)}%`;
+    if (goalSub) {
+        if (solvedToday >= goal) goalSub.textContent = "Daily goal reached!";
+        else if (solvedToday > 0) goalSub.textContent = `${goal - solvedToday} left for today`;
+        else goalSub.textContent = "Solve a question to start the day";
+    }
     if (goalInput && document.activeElement !== goalInput) goalInput.value = String(goal);
 
     const streakVal = document.getElementById("tracker-streak-value");
@@ -754,13 +760,9 @@ function renderHome() {
         const primaryMod = availableMods[0];
         if (!primaryMod) return;
 
-        let totalQuestions = 0;
         let totalSolved = 0;
-        const modStatsMap = new Map();
         availableMods.forEach((mod) => {
             const st = getModuleStats(mod);
-            modStatsMap.set(mod.key, st);
-            totalQuestions += st.total;
             totalSolved += st.solved;
         });
 
@@ -788,65 +790,52 @@ function renderHome() {
             media.appendChild(img);
             coverBtn.appendChild(media);
         }
+        card.appendChild(coverBtn);
 
-        const header = document.createElement("div");
-        header.className = "module-card-header";
+        const body = document.createElement("div");
+        body.className = "module-card-body";
+
+        const titleBtn = document.createElement("button");
+        titleBtn.type = "button";
+        titleBtn.className = "module-card-title-btn";
+        titleBtn.addEventListener("click", () => openSessionSetup(primaryMod));
 
         const titleEl = document.createElement("h2");
         titleEl.className = "module-card-title";
         titleEl.textContent = grp.title;
+        titleBtn.appendChild(titleEl);
 
         const meta = document.createElement("div");
         meta.className = "module-card-meta tabular";
-        const secCountSpan = document.createElement("span");
-        secCountSpan.textContent = `${availableMods.length} ${availableMods.length === 1 ? "exam" : "exams"}`;
-        const progSpan = document.createElement("span");
-        progSpan.textContent = totalQuestions > 0 ? `${totalSolved} / ${totalQuestions} solved` : "—";
-        meta.appendChild(secCountSpan);
-        meta.appendChild(progSpan);
+        meta.textContent = `${availableMods.length} ${availableMods.length === 1 ? "exam" : "exams"} · ${totalSolved} solved`;
 
-        const line = document.createElement("div");
-        line.className = "progress-line";
-        const fill = document.createElement("div");
-        fill.className = "progress-line-fill";
-        fill.style.width = totalQuestions > 0 ? `${Math.min(100, (totalSolved / totalQuestions) * 100)}%` : "0%";
-        line.appendChild(fill);
+        const chipsRow = document.createElement("div");
+        chipsRow.className = "module-chips-row";
 
-        header.appendChild(titleEl);
-        header.appendChild(meta);
-        header.appendChild(line);
-        coverBtn.appendChild(header);
-        card.appendChild(coverBtn);
-
-        const sectionsWrap = document.createElement("div");
-        sectionsWrap.className = "module-card-sections";
-
-        availableMods.forEach((mod) => {
-            const st = modStatsMap.get(mod.key) || { total: 0, solved: 0 };
-            const secBtn = document.createElement("button");
-            secBtn.type = "button";
-            secBtn.className = "module-sec-btn";
-            secBtn.setAttribute("aria-label", `${grp.title} ${CATEGORY_LABELS[mod.category] || mod.category}`);
-
-            const nameSpan = document.createElement("span");
-            nameSpan.className = "module-sec-name";
-            nameSpan.textContent = CATEGORY_LABELS[mod.category] || mod.category;
-
-            const statSpan = document.createElement("span");
-            statSpan.className = "module-sec-stat tabular";
-            if (st.total > 0) {
-                statSpan.textContent = st.solved > 0 ? `${st.solved} / ${st.total}` : `${st.total} Q`;
-            } else {
-                statSpan.textContent = "—";
+        categories.forEach((cat) => {
+            const mod = grp.byCat[cat];
+            const label = CATEGORY_LABELS[cat] || cat;
+            if (!mod) {
+                const dimChip = document.createElement("span");
+                dimChip.className = "module-chip is-disabled";
+                dimChip.setAttribute("aria-disabled", "true");
+                dimChip.textContent = label;
+                chipsRow.appendChild(dimChip);
+                return;
             }
-
-            secBtn.appendChild(nameSpan);
-            secBtn.appendChild(statSpan);
-            secBtn.addEventListener("click", () => openSessionSetup(mod));
-            sectionsWrap.appendChild(secBtn);
+            const chipBtn = document.createElement("button");
+            chipBtn.type = "button";
+            chipBtn.className = "module-chip";
+            chipBtn.textContent = label;
+            chipBtn.setAttribute("aria-label", `${grp.title} ${label}`);
+            chipBtn.addEventListener("click", () => openSessionSetup(mod));
+            chipsRow.appendChild(chipBtn);
         });
 
-        card.appendChild(sectionsWrap);
+        body.appendChild(titleBtn);
+        body.appendChild(meta);
+        body.appendChild(chipsRow);
+        card.appendChild(body);
         grid.appendChild(card);
     });
 }
@@ -2801,10 +2790,13 @@ function bindEvents() {
     document.getElementById("panel-google-btn").addEventListener("click", handleGoogleSignIn);
     document.getElementById("topbar-signout-btn").addEventListener("click", () => cloud.signOutUser());
 
-    document.getElementById("continue-local-btn").addEventListener("click", () => {
+    const dismissAuth = () => {
         sessionStorage.setItem("solvey_dismiss_auth", "1");
         document.getElementById("auth-prompt-panel").style.display = "none";
-    });
+    };
+    document.getElementById("continue-local-btn").addEventListener("click", dismissAuth);
+    const dismissAuthBtn = document.getElementById("dismiss-auth-btn");
+    if (dismissAuthBtn) dismissAuthBtn.addEventListener("click", dismissAuth);
     document.getElementById("dismiss-cfg-btn").addEventListener("click", () => {
         document.getElementById("firebase-setup-panel").style.display = "none";
     });

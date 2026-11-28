@@ -45,13 +45,13 @@
                     <option value="black">Black</option>
                     <option value="navy">Dark blue</option>
                 </select>
-                <button type="button" class="text-link is-accent" id="topbar-signin-btn">Sign in with Google</button>
-                <span class="text-link" id="topbar-user-label" style="display: none; cursor: default;"></span>
-                <button type="button" class="text-link" id="topbar-signout-btn" style="display: none;">Sign out</button>
+                <button type="button" class="topbar-auth-btn" id="topbar-signin-btn">Sign in with Google</button>
+                <span class="topbar-user-label" id="topbar-user-label" style="display: none;"></span>
+                <button type="button" class="topbar-auth-btn" id="topbar-signout-btn" style="display: none;">Sign out</button>
             </div>
         </header>
 
-        <!-- Auth & Setup Notice -->
+        <!-- Firebase Setup Notice (shown only if config missing) -->
         <section class="quiet-panel" id="firebase-setup-panel" style="display: none;">
             <h2>Connect Firebase project: solvey-4cc26</h2>
             <p>
@@ -72,26 +72,8 @@
             <div class="status-note" id="cfg-status"></div>
         </section>
 
-        <section class="quiet-panel" id="auth-prompt-panel" style="display: none;">
-            <h2>Sign in with Google to sync sessions</h2>
-            <p>Your solved history, mistakes, bookmarks, personal notes, and presets stay synced across devices.</p>
-            <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
-                <button type="button" class="flat-btn is-primary" id="panel-google-btn">Sign in with Google</button>
-                <button type="button" class="text-link" id="continue-local-btn">Continue locally</button>
-            </div>
-            <div class="status-note" id="auth-status"></div>
-        </section>
-
         <!-- SCREEN 1: SUBJECTS HOME -->
         <main id="view-home" class="view is-active">
-            <div class="home-title-row">
-                <h1 class="home-page-title">Fifth year</h1>
-                <div class="home-search-wrap">
-                    <label class="sr-only" for="home-search-input">Search subjects</label>
-                    <input type="search" id="home-search-input" class="flat-input" placeholder="Search subjects">
-                </div>
-            </div>
-
             <section class="roast-banner" aria-label="Daily notice">
                 <div class="roast-top">
                     <p class="roast-message" id="roast-message"></p>
@@ -117,6 +99,42 @@
                 </div>
             </section>
 
+            <section class="sync-slim-bar" id="auth-prompt-panel" style="display: none;" aria-label="Google sync">
+                <div class="sync-slim-left">
+                    <svg class="icon sync-slim-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                        <path d="M3 3v5h5"></path>
+                        <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+                        <path d="M16 16h5v5"></path>
+                    </svg>
+                    <span class="sync-slim-text"><strong>Sign in to sync</strong> your solved history, mistakes and bookmarks.</span>
+                </div>
+                <div class="sync-slim-actions">
+                    <button type="button" class="sync-slim-link is-accent" id="panel-google-btn">Sign in</button>
+                    <button type="button" class="sync-slim-link" id="continue-local-btn">Continue locally</button>
+                    <button type="button" class="sync-slim-close" id="dismiss-auth-btn" aria-label="Dismiss sync notice">×</button>
+                </div>
+                <div class="status-note sync-slim-status" id="auth-status"></div>
+            </section>
+
+            <div class="home-title-row">
+                <div>
+                    <h1 class="home-page-title">Fifth year</h1>
+                    <p class="home-page-sub">8 subjects · Rounds, Ends and Finals · free forever</p>
+                </div>
+                <div class="home-search-wrap">
+                    <label class="sr-only" for="home-search-input">Search subjects</label>
+                    <input type="search" id="home-search-input" class="flat-input" placeholder="Search subjects">
+                </div>
+            </div>
+
+            <section class="unfinished-strip" id="unfinished-strip" style="display: none;">
+                <div id="unfinished-list"></div>
+            </section>
+
+            <div class="subjects-grid" id="subject-table"></div>
+            <p class="status-note" id="home-status"></p>
+
             <section class="study-tracker-card" id="study-tracker-card" aria-label="Study tracking">
                 <div class="tracker-grid">
                     <div class="tracker-cell">
@@ -124,10 +142,11 @@
                             <span class="tracker-label">Daily goal</span>
                             <button type="button" class="text-link tracker-edit-btn" id="tracker-goal-edit-btn">Set</button>
                         </div>
-                        <div class="tracker-value tabular" id="tracker-goal-text">0 / 30</div>
-                        <div class="progress-line" style="margin-top: 6px;">
+                        <div class="tracker-value tabular" id="tracker-goal-text">0 / 30 questions</div>
+                        <div class="progress-line" style="margin-top: 8px;">
                             <div class="progress-line-fill" id="tracker-goal-bar"></div>
                         </div>
+                        <div class="tracker-sub" id="tracker-goal-sub">Solve a question to start the day</div>
                         <div class="tracker-inline-editor" id="tracker-goal-editor" style="display: none;">
                             <label class="sr-only" for="tracker-goal-input">Daily question goal</label>
                             <input type="number" id="tracker-goal-input" class="flat-input tabular tracker-mini-input" min="1" max="500" value="30">
@@ -140,7 +159,7 @@
                             <span class="tracker-label">Streak</span>
                         </div>
                         <div class="tracker-value tabular" id="tracker-streak-value">0 days</div>
-                        <div class="tracker-sub" id="tracker-streak-sub">Solve 1 question today</div>
+                        <div class="tracker-sub" id="tracker-streak-sub">Solve 1 question today to keep it</div>
                     </div>
 
                     <div class="tracker-cell">
@@ -149,7 +168,7 @@
                             <button type="button" class="text-link tracker-edit-btn" id="tracker-exam-edit-btn">Set date</button>
                         </div>
                         <div class="tracker-value tabular" id="tracker-exam-value">No date set</div>
-                        <div class="tracker-sub tabular" id="tracker-exam-sub">Set your exam date for daily target</div>
+                        <div class="tracker-sub tabular" id="tracker-exam-sub">Set your exam date for a daily target</div>
                         <div class="tracker-inline-editor" id="tracker-exam-editor" style="display: none;">
                             <label class="sr-only" for="tracker-exam-input">Exam date</label>
                             <input type="date" id="tracker-exam-input" class="flat-input tracker-mini-input">
@@ -164,12 +183,10 @@
                 </div>
             </section>
 
-            <section class="unfinished-strip" id="unfinished-strip" style="display: none;">
-                <div id="unfinished-list"></div>
-            </section>
-
-            <div class="subjects-grid" id="subject-table"></div>
-            <p class="status-note" id="home-status"></p>
+            <footer class="home-footer">
+                <span>Solvey · Fifth year · 100% free, forever</span>
+                <span>Built by students, for students</span>
+            </footer>
         </main>
 
         <!-- SCREEN 2: SESSION SETUP -->
