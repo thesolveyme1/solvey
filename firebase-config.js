@@ -1,5 +1,5 @@
 // Firebase configuration for project: solvey-4cc26
-// https://console.firebase.google.com/u/2/project/solvey-4cc26
+// https://console.firebase.google.com/project/solvey-4cc26
 // Paste your Web App credentials from Project Settings -> General -> Your apps below.
 
 export const DEFAULT_FIREBASE_CONFIG = {
