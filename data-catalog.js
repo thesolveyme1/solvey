@@ -2,32 +2,32 @@
 
 export const YEAR5_MODULES = [
     // Rounds (8)
-    { key: "Rounds Anesthesia & Critical Care", title: "Anesthesia & Critical Care", category: "rounds", docId: "rounds_anesthesia", script: "../year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Anesthesia & Critical Care" },
-    { key: "Rounds ENT", title: "ENT", category: "rounds", docId: "rounds_ent", script: "../year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "ENT" },
-    { key: "Rounds Family Medicine", title: "Family Medicine", category: "rounds", docId: "rounds_family_medicine", script: "../year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Family Medicine" },
-    { key: "Rounds Obstetrics & Gynecology", title: "Obstetrics & Gynecology", category: "rounds", docId: "rounds_obgyn", script: "../year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Obstetrics & Gynecology" },
-    { key: "Rounds Ophthalmology", title: "Ophthalmology", category: "rounds", docId: "rounds_ophthalmology", script: "../year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Ophthalmology" },
-    { key: "Rounds Orthopedic Surgery", title: "Orthopedic Surgery", category: "rounds", docId: "rounds_orthopedics", script: "../year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Orthopedic Surgery" },
-    { key: "Rounds Pediatrics", title: "Pediatrics", category: "rounds", docId: "rounds_pediatrics", script: "../year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Pediatrics" },
-    { key: "Rounds Toxicology & Emergency Medicine", title: "Toxicology & Emergency Medicine", category: "rounds", docId: "rounds_toxicology", script: "../year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Toxicology & Emergency Medicine" },
+    { key: "Rounds Anesthesia & Critical Care", title: "Anesthesia & Critical Care", category: "rounds", docId: "rounds_anesthesia", script: "./year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Anesthesia & Critical Care" },
+    { key: "Rounds ENT", title: "ENT", category: "rounds", docId: "rounds_ent", script: "./year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "ENT" },
+    { key: "Rounds Family Medicine", title: "Family Medicine", category: "rounds", docId: "rounds_family_medicine", script: "./year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Family Medicine" },
+    { key: "Rounds Obstetrics & Gynecology", title: "Obstetrics & Gynecology", category: "rounds", docId: "rounds_obgyn", script: "./year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Obstetrics & Gynecology" },
+    { key: "Rounds Ophthalmology", title: "Ophthalmology", category: "rounds", docId: "rounds_ophthalmology", script: "./year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Ophthalmology" },
+    { key: "Rounds Orthopedic Surgery", title: "Orthopedic Surgery", category: "rounds", docId: "rounds_orthopedics", script: "./year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Orthopedic Surgery" },
+    { key: "Rounds Pediatrics", title: "Pediatrics", category: "rounds", docId: "rounds_pediatrics", script: "./year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Pediatrics" },
+    { key: "Rounds Toxicology & Emergency Medicine", title: "Toxicology & Emergency Medicine", category: "rounds", docId: "rounds_toxicology", script: "./year5_rounds.js", rootVar: "YEAR5_ROUNDS", subjectKey: "Toxicology & Emergency Medicine" },
 
     // Ends (6)
-    { key: "End Anesthesia & Critical Care", title: "Anesthesia & Critical Care", category: "ends", docId: "end_anesthesia", script: "../year5_end.js", rootVar: "YEAR5_END", subjectKey: "Anesthesia & Critical Care" },
-    { key: "End ENT", title: "ENT", category: "ends", docId: "end_ent", script: "../year5_end.js", rootVar: "YEAR5_END", subjectKey: "ENT" },
-    { key: "End Ophthalmology", title: "Ophthalmology", category: "ends", docId: "end_ophthalmology", script: "../year5_end.js", rootVar: "YEAR5_END", subjectKey: "Ophthalmology" },
-    { key: "End Orthopedic Surgery", title: "Orthopedic Surgery", category: "ends", docId: "end_orthopedics", script: "../year5_end.js", rootVar: "YEAR5_END", subjectKey: "Orthopedic Surgery" },
-    { key: "End Pediatrics", title: "Pediatrics", category: "ends", docId: "end_pediatrics", script: "../year5_end.js", rootVar: "YEAR5_END", subjectKey: "Pediatrics" },
-    { key: "End Toxicology & Emergency Medicine", title: "Toxicology & Emergency Medicine", category: "ends", docId: "end_toxicology", script: "../year5_end.js", rootVar: "YEAR5_END", subjectKey: "Toxicology & Emergency Medicine" },
+    { key: "End Anesthesia & Critical Care", title: "Anesthesia & Critical Care", category: "ends", docId: "end_anesthesia", script: "./year5_end.js", rootVar: "YEAR5_END", subjectKey: "Anesthesia & Critical Care" },
+    { key: "End ENT", title: "ENT", category: "ends", docId: "end_ent", script: "./year5_end.js", rootVar: "YEAR5_END", subjectKey: "ENT" },
+    { key: "End Ophthalmology", title: "Ophthalmology", category: "ends", docId: "end_ophthalmology", script: "./year5_end.js", rootVar: "YEAR5_END", subjectKey: "Ophthalmology" },
+    { key: "End Orthopedic Surgery", title: "Orthopedic Surgery", category: "ends", docId: "end_orthopedics", script: "./year5_end.js", rootVar: "YEAR5_END", subjectKey: "Orthopedic Surgery" },
+    { key: "End Pediatrics", title: "Pediatrics", category: "ends", docId: "end_pediatrics", script: "./year5_end.js", rootVar: "YEAR5_END", subjectKey: "Pediatrics" },
+    { key: "End Toxicology & Emergency Medicine", title: "Toxicology & Emergency Medicine", category: "ends", docId: "end_toxicology", script: "./year5_end.js", rootVar: "YEAR5_END", subjectKey: "Toxicology & Emergency Medicine" },
 
     // Finals (8)
-    { key: "Final Anesthesia & Critical Care", title: "Anesthesia & Critical Care", category: "finals", docId: "final_anesthesia", script: "../year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Anesthesia & Critical Care" },
-    { key: "Final ENT", title: "ENT", category: "finals", docId: "final_ent", script: "../year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "ENT" },
-    { key: "Final Family Medicine", title: "Family Medicine", category: "finals", docId: "final_family_medicine", script: "../year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Family Medicine" },
-    { key: "Final Obstetrics & Gynecology", title: "Obstetrics & Gynecology", category: "finals", docId: "final_obgyn", script: "../year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Obstetrics & Gynecology" },
-    { key: "Final Ophthalmology", title: "Ophthalmology", category: "finals", docId: "final_ophthalmology", script: "../year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Ophthalmology" },
-    { key: "Final Orthopedic Surgery", title: "Orthopedic Surgery", category: "finals", docId: "final_orthopedics", script: "../year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Orthopedic Surgery" },
-    { key: "Final Pediatrics", title: "Pediatrics", category: "finals", docId: "final_pediatrics", script: "../year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Pediatrics" },
-    { key: "Final Toxicology & Emergency Medicine", title: "Toxicology & Emergency Medicine", category: "finals", docId: "final_toxicology", script: "../year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Toxicology & Emergency Medicine" }
+    { key: "Final Anesthesia & Critical Care", title: "Anesthesia & Critical Care", category: "finals", docId: "final_anesthesia", script: "./year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Anesthesia & Critical Care" },
+    { key: "Final ENT", title: "ENT", category: "finals", docId: "final_ent", script: "./year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "ENT" },
+    { key: "Final Family Medicine", title: "Family Medicine", category: "finals", docId: "final_family_medicine", script: "./year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Family Medicine" },
+    { key: "Final Obstetrics & Gynecology", title: "Obstetrics & Gynecology", category: "finals", docId: "final_obgyn", script: "./year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Obstetrics & Gynecology" },
+    { key: "Final Ophthalmology", title: "Ophthalmology", category: "finals", docId: "final_ophthalmology", script: "./year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Ophthalmology" },
+    { key: "Final Orthopedic Surgery", title: "Orthopedic Surgery", category: "finals", docId: "final_orthopedics", script: "./year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Orthopedic Surgery" },
+    { key: "Final Pediatrics", title: "Pediatrics", category: "finals", docId: "final_pediatrics", script: "./year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Pediatrics" },
+    { key: "Final Toxicology & Emergency Medicine", title: "Toxicology & Emergency Medicine", category: "finals", docId: "final_toxicology", script: "./year5_final.js", rootVar: "YEAR5_FINAL", subjectKey: "Toxicology & Emergency Medicine" }
 ];
 
 export const CATEGORY_LABELS = {
@@ -106,7 +106,7 @@ export function resolveMediaPath(src) {
     const trimmed = src.trim();
     if (!trimmed) return "";
     if (/^(https?:|data:|blob:|\/|\.\.\/)/i.test(trimmed)) return trimmed;
-    return `../${trimmed.replace(/^\.\//, "")}`;
+    return `./${trimmed.replace(/^\.\//, "")}`;
 }
 
 export function hasArabic(text) {
