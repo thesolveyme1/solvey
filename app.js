@@ -17,6 +17,15 @@ import {
 
 const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 const ACTIVE_SESSION_STORAGE_KEY = "solvey_active_session_v1";
+const STATS_RANGE_STORAGE_KEY = "solvey_stats_range_v1";
+
+function loadSavedStatsRange() {
+    try {
+        const v = localStorage.getItem(STATS_RANGE_STORAGE_KEY);
+        if (v === "7d" || v === "30d" || v === "all") return v;
+    } catch (_) {}
+    return "30d";
+}
 
 const SUBJECT_BANNERS = {
     "Anesthesia & Critical Care": "./banner/anesthesia.webp",
@@ -34,6 +43,8 @@ const appState = {
     category: "all",
     search: "",
     store: loadLocalStore(),
+    storeVersion: 0,
+    statsRange: loadSavedStatsRange(),
     modulesCache: {},    // { modKey: rawTree }
     cloudChecked: {},    // { modKey: true }
     setup: null,         // { mod, lessons: [{ key, label }], selectedLessons: Set, search, settings }
@@ -46,6 +57,31 @@ const appState = {
     timerInterval: null,
     autoFinishTimer: null
 };
+
+function recordQuestionAnswerInStore(qid, modKey, isCorrect, chosenIdx, chosenText) {
+    const s = appState.store;
+    const prev = s.answered[qid];
+    s.answered[qid] = isCorrect ? "correct" : "wrong";
+    if (!s.wrongAnswers || typeof s.wrongAnswers !== "object") {
+        s.wrongAnswers = {};
+    }
+    if (isCorrect) {
+        delete s.wrongAnswers[qid];
+        if (prev === "wrong") {
+            s.mistakesFixed = (Number(s.mistakesFixed) || 0) + 1;
+        }
+    } else {
+        s.wrongAnswers[qid] = {
+            chosenIndex: chosenIdx,
+            chosenText: chosenText || "",
+            moduleKey: modKey,
+            updatedAt: Date.now()
+        };
+        s.wrongCounts[qid] = (s.wrongCounts[qid] || 0) + 1;
+    }
+    s.attemptCounts[qid] = (s.attemptCounts[qid] || 0) + 1;
+    appState.storeVersion++;
+}
 
 const cloud = createCloudBridge({
     onUserChanged: () => updateAuthUI(),
@@ -89,6 +125,13 @@ const cloud = createCloudBridge({
         if (remote.lastStudy && (!s.lastStudy || (remote.lastStudy.updatedAt || 0) > (s.lastStudy.updatedAt || 0))) {
             s.lastStudy = remote.lastStudy;
         }
+        if (typeof remote.mistakesFixed === "number" && remote.mistakesFixed > (Number(s.mistakesFixed) || 0)) {
+            s.mistakesFixed = remote.mistakesFixed;
+        }
+        if (remote.milestones && typeof remote.milestones === "object") {
+            s.milestones = Object.assign({}, remote.milestones, s.milestones || {});
+        }
+        appState.storeVersion++;
         cloud.scheduleSync(s);
         renderHome();
         if (appState.activeNav === "history") renderHistory();
@@ -481,8 +524,10 @@ function clearActiveSessionDraft() {
     } catch (_) {}
 }
 
-function startWeakLessonsSession(singleLesson = null) {
-    const targets = singleLesson ? [singleLesson] : getWeakestLessons().slice(0, 6);
+function startWeakLessonsSession(singleLesson = null, weakListOverride = null) {
+    const targets = singleLesson
+        ? [singleLesson]
+        : (Array.isArray(weakListOverride) && weakListOverride.length ? weakListOverride : getWeakestLessons().slice(0, 6));
     if (!targets.length) return;
 
     const wrongPool = [];
@@ -1817,24 +1862,7 @@ function handleOptionSelect(optIdx) {
 
     if (isLearning && wasUnanswered) {
         const isCorrect = optIdx === q.correctIndex;
-        appState.store.answered[q._qid] = isCorrect ? "correct" : "wrong";
-        if (!appState.store.wrongAnswers || typeof appState.store.wrongAnswers !== "object") {
-            appState.store.wrongAnswers = {};
-        }
-        if (isCorrect) {
-            delete appState.store.wrongAnswers[q._qid];
-        } else {
-            appState.store.wrongAnswers[q._qid] = {
-                chosenIndex: optIdx,
-                chosenText: q.o[optIdx] || "",
-                moduleKey: q._moduleKey || sess.modKey,
-                updatedAt: Date.now()
-            };
-        }
-        appState.store.attemptCounts[q._qid] = (appState.store.attemptCounts[q._qid] || 0) + 1;
-        if (!isCorrect) {
-            appState.store.wrongCounts[q._qid] = (appState.store.wrongCounts[q._qid] || 0) + 1;
-        }
+        recordQuestionAnswerInStore(q._qid, q._moduleKey || sess.modKey, isCorrect, optIdx, q.o[optIdx] || "");
         recordDailySolved(1);
         cloud.scheduleSync(appState.store);
     }
@@ -1969,21 +1997,7 @@ function finishActiveSession() {
         // Commit exam mode answers upon finish
         if (sess.settings.mode === "exam") {
             examAnswered++;
-            appState.store.answered[q._qid] = isCorrect ? "correct" : "wrong";
-            if (isCorrect) {
-                delete appState.store.wrongAnswers[q._qid];
-            } else {
-                appState.store.wrongAnswers[q._qid] = {
-                    chosenIndex: ans,
-                    chosenText: q.o[ans] || "",
-                    moduleKey: q._moduleKey || sess.modKey,
-                    updatedAt: Date.now()
-                };
-            }
-            appState.store.attemptCounts[q._qid] = (appState.store.attemptCounts[q._qid] || 0) + 1;
-            if (!isCorrect) {
-                appState.store.wrongCounts[q._qid] = (appState.store.wrongCounts[q._qid] || 0) + 1;
-            }
+            recordQuestionAnswerInStore(q._qid, q._moduleKey || sess.modKey, isCorrect, ans, q.o[ans] || "");
         }
     });
 
@@ -2008,6 +2022,7 @@ function finishActiveSession() {
     appState.store.totalSeconds = (appState.store.totalSeconds || 0) + (sess.elapsedSec || 0);
     appState.store.history = [resultRecord, ...(appState.store.history || [])].slice(0, 40);
     appState.store.pendingSessions = (appState.store.pendingSessions || []).filter((x) => x.id !== sess.id);
+    appState.storeVersion++;
     cloud.scheduleSync(appState.store);
 
     clearActiveSessionDraft();
@@ -2752,22 +2767,7 @@ function buildMistakeQuestionCard({ qid, mod, raw }, onLiveUpdate) {
         actionsRow.style.display = "flex";
         fixedBadge.style.display = isCorrect ? "inline-flex" : "none";
 
-        appState.store.answered[qid] = isCorrect ? "correct" : "wrong";
-        if (!appState.store.wrongAnswers || typeof appState.store.wrongAnswers !== "object") {
-            appState.store.wrongAnswers = {};
-        }
-        if (isCorrect) {
-            delete appState.store.wrongAnswers[qid];
-        } else {
-            appState.store.wrongAnswers[qid] = {
-                chosenIndex: chosenIdx,
-                chosenText: opts[chosenIdx] || "",
-                moduleKey: mod.key,
-                updatedAt: Date.now()
-            };
-            appState.store.wrongCounts[qid] = (appState.store.wrongCounts[qid] || 0) + 1;
-        }
-        appState.store.attemptCounts[qid] = (appState.store.attemptCounts[qid] || 0) + 1;
+        recordQuestionAnswerInStore(qid, mod.key, isCorrect, chosenIdx, opts[chosenIdx] || "");
         recordDailySolved(1);
         cloud.scheduleSync(appState.store);
 
@@ -3003,159 +3003,851 @@ function renderMistakes() {
     }
 }
 
-function renderStats() {
-    const sumRow = document.getElementById("stats-summary-row");
-    const listEl = document.getElementById("stats-subject-list");
-    const weakListEl = document.getElementById("stats-weak-list");
-    const weakEmptyEl = document.getElementById("stats-weak-empty");
-    const weakBtn = document.getElementById("stats-weak-btn");
+const MILESTONE_DEFS = [
+    {
+        id: "solved_100",
+        title: "100 solved",
+        icon: `<circle cx="12" cy="12" r="9"></circle><path d="M9 12l2 2 4-4"></path>`
+    },
+    {
+        id: "solved_500",
+        title: "500 solved",
+        icon: `<circle cx="12" cy="9" r="6"></circle><path d="M8.5 14l-1.5 7 5-3 5 3-1.5-7"></path>`
+    },
+    {
+        id: "solved_1000",
+        title: "1,000 solved",
+        icon: `<path d="M3 18h18l-2-10-4.5 4-2.5-6-2.5 6L5 8l-2 10z"></path>`
+    },
+    {
+        id: "streak_7",
+        title: "7-day streak",
+        icon: `<path d="M12 3c2 3 5 5 5 9a5 5 0 1 1-10 0c0-2 1-4 2-5 0 2 1.5 3 2.5 3-.5-2.5.5-5 .5-7z"></path>`
+    },
+    {
+        id: "acc_80_100",
+        title: "80% acc (100+ Qs)",
+        icon: `<circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><path d="M12 3v3M12 18v3M3 12h3M18 12h3"></path>`
+    },
+    {
+        id: "fixed_25",
+        title: "25 mistakes fixed",
+        icon: `<path d="M12 3l7 4v5c0 4.5-3 8-7 9-4-1-7-4.5-7-9V7l7-4z"></path><path d="M9 12l2 2 4-4"></path>`
+    },
+    {
+        id: "time_3h",
+        title: "3 hours studied",
+        icon: `<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>`
+    },
+    {
+        id: "day_100",
+        title: "100 Qs in a day",
+        icon: `<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path>`
+    }
+];
 
-    const answeredVals = Object.values(appState.store.answered || {});
-    const totalSolved = answeredVals.length;
-    const totalCorrect = answeredVals.filter((v) => v === "correct").length;
-    const totalWrong = answeredVals.filter((v) => v === "wrong").length;
-    const acc = totalSolved > 0 ? Math.round((totalCorrect / totalSolved) * 100) : 0;
-    const { streak, solvedToday } = getStudyStreak();
-    const goal = Math.max(1, parseInt(appState.store.dailyGoal, 10) || 30);
+const parsedModuleLessonsCache = new WeakMap();
+const statsSnapshotCache = { sig: "", data: null };
 
-    sumRow.innerHTML = `
-        <div class="stat-card"><div class="stat-label">Questions solved</div><div class="stat-value">${totalSolved}</div></div>
-        <div class="stat-card"><div class="stat-label">Correct</div><div class="stat-value fig-correct">${totalCorrect}</div></div>
-        <div class="stat-card"><div class="stat-label">Incorrect</div><div class="stat-value fig-wrong">${totalWrong}</div></div>
-        <div class="stat-card"><div class="stat-label">Accuracy</div><div class="stat-value">${acc}%</div></div>
-        <div class="stat-card"><div class="stat-label">Today / Goal</div><div class="stat-value">${solvedToday} / ${goal}</div></div>
-        <div class="stat-card"><div class="stat-label">Streak</div><div class="stat-value">${streak} ${streak === 1 ? "day" : "days"}</div></div>
-        <div class="stat-card"><div class="stat-label">Time practiced</div><div class="stat-value">${formatDuration(appState.store.totalSeconds || 0)}</div></div>
-    `;
+function getAccuracyTier(acc) {
+    if (acc === null || acc === undefined) return "is-none";
+    if (acc >= 70) return "is-high";
+    if (acc >= 50) return "is-mid";
+    return "is-low";
+}
 
-    const allLessons = getAllLessonStats();
-    const weakLessons = getWeakestLessons(allLessons);
+function formatHoursMinutes(totalSec) {
+    const totalMin = Math.floor(Math.max(0, Number(totalSec) || 0) / 60);
+    const h = Math.floor(totalMin / 60);
+    const m = String(totalMin % 60).padStart(2, "0");
+    return `${h}:${m}`;
+}
 
-    if (weakListEl && weakEmptyEl && weakBtn) {
-        weakListEl.innerHTML = "";
-        if (!weakLessons.length) {
-            weakBtn.style.display = "none";
-            weakEmptyEl.textContent = totalSolved > 0
-                ? "No weak lessons right now — 100% accuracy across solved lessons."
-                : "Solve some questions to identify your weakest lessons.";
+function formatShortDateLabel(dateKey) {
+    const parts = String(dateKey || "").split("-").map(Number);
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return String(dateKey || "");
+    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    return dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function getParsedModuleLessons(mod) {
+    const tree = appState.modulesCache[mod.key];
+    if (!tree) return [];
+    const cached = parsedModuleLessonsCache.get(tree);
+    if (cached) return cached;
+
+    const items = [];
+    const chapterKeys = Object.keys(tree).sort();
+    for (const ck of chapterKeys) {
+        const val = tree[ck];
+        const cleanChap = ck.replace(/^\d+\.\s*/, "");
+        if (val && typeof val === "object" && !Array.isArray(val)) {
+            const subKeys = Object.keys(val).sort();
+            for (const sk of subKeys) {
+                const cleanSub = sk.replace(/^\d+\.\s*/, "");
+                items.push({
+                    lessonId: `${ck}___${sk}`,
+                    lessonLabel: cleanSub,
+                    chapterLabel: `${cleanChap} / ${cleanSub}`,
+                    node: val[sk]
+                });
+            }
         } else {
-            weakBtn.style.display = "inline-flex";
-            weakEmptyEl.textContent = "";
-            weakLessons.slice(0, 8).forEach((l) => {
-                const row = document.createElement("div");
-                row.className = "desk-row-card";
-
-                const left = document.createElement("div");
-                const title = document.createElement("div");
-                title.style.fontWeight = "600";
-                title.textContent = l.lessonLabel;
-                const meta = document.createElement("div");
-                meta.className = "status-note tabular";
-                meta.style.marginTop = "2px";
-                meta.textContent = `${l.mod.title} · ${CATEGORY_LABELS[l.mod.category]} · ${l.solved}/${l.total} solved · ${l.wrong} wrong`;
-                left.appendChild(title);
-                left.appendChild(meta);
-
-                const right = document.createElement("div");
-                right.style.display = "flex";
-                right.style.alignItems = "center";
-                right.style.gap = "10px";
-
-                const pill = document.createElement("span");
-                pill.className = `acc-pill tabular ${l.accuracy < 60 ? "is-low" : (l.accuracy < 80 ? "is-mid" : "is-high")}`;
-                pill.textContent = `${l.accuracy}%`;
-
-                const pBtn = document.createElement("button");
-                pBtn.type = "button";
-                pBtn.className = "flat-btn";
-                pBtn.textContent = "Practice";
-                pBtn.addEventListener("click", () => startWeakLessonsSession(l));
-
-                right.appendChild(pill);
-                right.appendChild(pBtn);
-                row.appendChild(left);
-                row.appendChild(right);
-                weakListEl.appendChild(row);
+            items.push({
+                lessonId: ck,
+                lessonLabel: cleanChap,
+                chapterLabel: cleanChap,
+                node: val
             });
         }
     }
 
-    listEl.innerHTML = "";
-    YEAR5_MODULES.forEach((mod) => {
-        const stats = getModuleStats(mod);
-        if (stats.total === 0) return;
+    const parsed = items
+        .map((it) => {
+            const qs = extractQuestions(it.node, it.chapterLabel);
+            const qids = qs.map((q) => getQuestionId(q, mod.key));
+            return {
+                lessonId: it.lessonId,
+                lessonLabel: it.lessonLabel,
+                chapterLabel: it.chapterLabel,
+                node: it.node,
+                total: qs.length,
+                qids
+            };
+        })
+        .filter((it) => it.total > 0);
 
-        const modCorrect = stats.solved - stats.wrong;
-        const modAcc = stats.solved > 0 ? Math.round((modCorrect / stats.solved) * 100) : null;
-        const lessons = getModuleLessonStats(mod);
+    parsedModuleLessonsCache.set(tree, parsed);
+    return parsed;
+}
 
-        const card = document.createElement("div");
-        card.className = "stats-subject-card";
+function computeBestStreakAndMaxDay(dateCountsMap) {
+    const activeKeys = [];
+    let maxDailySolved = 0;
+    for (const [dk, cnt] of dateCountsMap.entries()) {
+        if (cnt > 0) {
+            activeKeys.push(dk);
+            if (cnt > maxDailySolved) maxDailySolved = cnt;
+        }
+    }
+    if (!activeKeys.length) return { bestStreak: 0, maxDailySolved: 0 };
+    activeKeys.sort();
 
-        const toggleBtn = document.createElement("button");
-        toggleBtn.type = "button";
-        toggleBtn.className = "stats-subject-toggle";
-        toggleBtn.setAttribute("aria-expanded", "false");
+    let bestStreak = 1;
+    let cur = 1;
+    for (let i = 1; i < activeKeys.length; i++) {
+        if (activeKeys[i] === shiftLocalDateKey(activeKeys[i - 1], 1)) {
+            cur++;
+            if (cur > bestStreak) bestStreak = cur;
+        } else {
+            cur = 1;
+        }
+    }
+    return { bestStreak, maxDailySolved };
+}
 
-        const top = document.createElement("div");
-        top.style.display = "flex";
-        top.style.justifyContent = "space-between";
-        top.style.alignItems = "baseline";
-        top.style.gap = "12px";
-        top.style.flexWrap = "wrap";
-        const accPart = modAcc !== null ? ` · ${modAcc}%` : "";
-        top.innerHTML = `<span style="font-weight: 600;">${escapeHtml(mod.title)} <span class="topbar-subject">(${CATEGORY_LABELS[mod.category]})</span></span>
-                         <span class="topbar-subject tabular">${stats.solved} / ${stats.total} · ${stats.wrong} wrong${accPart}</span>`;
+function evaluateAndPersistMilestones(metrics) {
+    const s = appState.store;
+    if (!s.milestones || typeof s.milestones !== "object") {
+        s.milestones = {};
+    }
+    const todayKey = getLocalDateKey();
+    const checks = {
+        solved_100: metrics.allTimeSolved >= 100,
+        solved_500: metrics.allTimeSolved >= 500,
+        solved_1000: metrics.allTimeSolved >= 1000,
+        streak_7: metrics.bestStreak >= 7,
+        acc_80_100: metrics.allTimeSolved >= 100 && metrics.allTimeAcc !== null && metrics.allTimeAcc >= 80,
+        fixed_25: metrics.mistakesFixed >= 25,
+        time_3h: metrics.allTimeSeconds >= 3 * 3600,
+        day_100: metrics.maxDailySolved >= 100
+    };
 
-        const line = document.createElement("div");
-        line.className = "progress-line";
-        line.style.marginTop = "10px";
-        const fill = document.createElement("div");
-        fill.className = "progress-line-fill";
-        fill.style.width = `${Math.min(100, (stats.solved / stats.total) * 100)}%`;
-        line.appendChild(fill);
+    let changed = false;
+    for (const def of MILESTONE_DEFS) {
+        if (checks[def.id] && !s.milestones[def.id]) {
+            s.milestones[def.id] = todayKey;
+            changed = true;
+        }
+    }
+    if (changed) {
+        cloud.scheduleSync(s);
+    }
+    return MILESTONE_DEFS.map((def) => ({
+        ...def,
+        unlockedDate: s.milestones[def.id] || null
+    }));
+}
 
-        toggleBtn.appendChild(top);
-        toggleBtn.appendChild(line);
-        card.appendChild(toggleBtn);
+function computeStatsSnapshot(range) {
+    const s = appState.store;
+    const todayKey = getLocalDateKey();
+    const history = Array.isArray(s.history) ? s.history : [];
+    const answered = s.answered || {};
+    const attemptCounts = s.attemptCounts || {};
+    const dailyLog = s.dailyLog || {};
+    const modulesLoadedCount = Object.keys(appState.modulesCache).length;
 
-        if (lessons.length > 0) {
-            const lessonWrap = document.createElement("div");
-            lessonWrap.className = "stats-lesson-list";
-            lessonWrap.style.display = "none";
+    const sig = [
+        appState.storeVersion,
+        range,
+        todayKey,
+        history.length,
+        history[0]?.id || "",
+        history[0]?.finishedAt || 0,
+        Object.keys(answered).length,
+        Object.keys(dailyLog).length,
+        Number(dailyLog[todayKey]) || 0,
+        Number(s.totalSeconds) || 0,
+        Number(s.dailyGoal) || 30,
+        Number(s.mistakesFixed) || 0,
+        Object.keys(s.milestones || {}).length,
+        modulesLoadedCount
+    ].join("|");
 
-            lessons.forEach((l) => {
-                const lRow = document.createElement("div");
-                lRow.className = "stats-lesson-row";
+    if (statsSnapshotCache.sig === sig && statsSnapshotCache.data) {
+        return statsSnapshotCache.data;
+    }
 
-                const name = document.createElement("div");
-                name.className = "stats-lesson-name";
-                name.textContent = l.lessonLabel;
+    let globalSolved = 0;
+    let globalCorrect = 0;
+    let globalWrong = 0;
+    for (const val of Object.values(answered)) {
+        if (val === "correct") {
+            globalSolved++;
+            globalCorrect++;
+        } else if (val === "wrong") {
+            globalSolved++;
+            globalWrong++;
+        }
+    }
 
-                const meta = document.createElement("div");
-                meta.className = "stats-lesson-meta tabular";
-                const accTxt = l.accuracy !== null ? `${l.accuracy}%` : "—";
-                const pillCls = l.accuracy === null ? "" : (l.accuracy < 60 ? "is-low" : (l.accuracy < 80 ? "is-mid" : "is-high"));
-                meta.innerHTML = `<span>${l.solved}/${l.total} solved</span>
-                                  <span class="${l.wrong > 0 ? "fig-wrong" : ""}">${l.wrong} wrong</span>
-                                  <span class="acc-pill ${pillCls}">${accTxt}</span>`;
+    const start7 = shiftLocalDateKey(todayKey, -6);
+    const start30 = shiftLocalDateKey(todayKey, -29);
+    const dayActivity = new Map();
+    const hist7 = { correct: 0, wrong: 0, sec: 0 };
+    const hist30 = { correct: 0, wrong: 0, sec: 0 };
+    const histAll = { correct: 0, wrong: 0, sec: 0 };
 
-                lRow.appendChild(name);
-                lRow.appendChild(meta);
-                lessonWrap.appendChild(lRow);
-            });
+    for (const h of history) {
+        if (!h) continue;
+        const c = Number(h.correct) || 0;
+        const w = Number(h.wrong) || 0;
+        const sec = Number(h.durationSec) || 0;
+        histAll.correct += c;
+        histAll.wrong += w;
+        histAll.sec += sec;
 
-            toggleBtn.addEventListener("click", () => {
-                const isOpen = lessonWrap.style.display !== "none";
-                lessonWrap.style.display = isOpen ? "none" : "flex";
-                toggleBtn.setAttribute("aria-expanded", String(!isOpen));
-            });
+        const ts = Number(h.finishedAt) || 0;
+        if (!ts) continue;
+        const dk = getLocalDateKey(new Date(ts));
+        let entry = dayActivity.get(dk);
+        if (!entry) {
+            entry = { correct: 0, wrong: 0 };
+            dayActivity.set(dk, entry);
+        }
+        entry.correct += c;
+        entry.wrong += w;
 
-            card.appendChild(lessonWrap);
+        if (dk >= start30 && dk <= todayKey) {
+            hist30.correct += c;
+            hist30.wrong += w;
+            hist30.sec += sec;
+            if (dk >= start7) {
+                hist7.correct += c;
+                hist7.wrong += w;
+                hist7.sec += sec;
+            }
+        }
+    }
+
+    const dateCountsMap = new Map();
+    for (const [dk, cnt] of Object.entries(dailyLog)) {
+        const n = Number(cnt) || 0;
+        if (n > 0) dateCountsMap.set(dk, n);
+    }
+    for (const [dk, entry] of dayActivity.entries()) {
+        const total = entry.correct + entry.wrong;
+        if (total > (dateCountsMap.get(dk) || 0)) {
+            dateCountsMap.set(dk, total);
+        }
+    }
+
+    const todaySolved = dateCountsMap.get(todayKey) || 0;
+    let streakCursor = todaySolved > 0 ? todayKey : shiftLocalDateKey(todayKey, -1);
+    let currentStreak = 0;
+    while (streakCursor && (dateCountsMap.get(streakCursor) || 0) > 0 && currentStreak < 3650) {
+        currentStreak++;
+        streakCursor = shiftLocalDateKey(streakCursor, -1);
+    }
+
+    const { bestStreak, maxDailySolved } = computeBestStreakAndMaxDay(dateCountsMap);
+    const goal = Math.max(1, parseInt(s.dailyGoal, 10) || 30);
+
+    const histAllSolved = histAll.correct + histAll.wrong;
+    const allTimeSolved = globalSolved >= histAllSolved ? globalSolved : histAllSolved;
+    const allTimeCorrect = globalSolved >= histAllSolved ? globalCorrect : histAll.correct;
+    const allTimeWrong = globalSolved >= histAllSolved ? globalWrong : histAll.wrong;
+    const allTimeAcc = allTimeSolved > 0 ? Math.round((allTimeCorrect / allTimeSolved) * 100) : null;
+    const allTimeSeconds = Math.max(Number(s.totalSeconds) || 0, histAll.sec);
+
+    let kpi;
+    if (range === "7d") {
+        const solved = hist7.correct + hist7.wrong;
+        kpi = {
+            solved,
+            correct: hist7.correct,
+            wrong: hist7.wrong,
+            accuracy: solved > 0 ? Math.round((hist7.correct / solved) * 100) : null,
+            seconds: hist7.sec,
+            periodLabel: "Last 7 days"
+        };
+    } else if (range === "30d") {
+        const solved = hist30.correct + hist30.wrong;
+        kpi = {
+            solved,
+            correct: hist30.correct,
+            wrong: hist30.wrong,
+            accuracy: solved > 0 ? Math.round((hist30.correct / solved) * 100) : null,
+            seconds: hist30.sec,
+            periodLabel: "Last 30 days"
+        };
+    } else {
+        kpi = {
+            solved: allTimeSolved,
+            correct: allTimeCorrect,
+            wrong: allTimeWrong,
+            accuracy: allTimeAcc,
+            seconds: allTimeSeconds,
+            periodLabel: "All time"
+        };
+    }
+
+    const chartDayCount = range === "7d" ? 14 : 30;
+    const chartDays = [];
+    for (let offset = -(chartDayCount - 1); offset <= 0; offset++) {
+        const dk = shiftLocalDateKey(todayKey, offset);
+        const entry = dayActivity.get(dk);
+        const correct = entry ? entry.correct : 0;
+        const wrong = entry ? entry.wrong : 0;
+        chartDays.push({
+            dateKey: dk,
+            label: formatShortDateLabel(dk),
+            correct,
+            wrong,
+            total: correct + wrong
+        });
+    }
+
+    // Subject Mastery & Weakest Lessons
+    const subjectMap = new Map();
+    const weakLessonsPool = [];
+
+    for (const mod of YEAR5_MODULES) {
+        const sid = mod.subjectKey || mod.title;
+        let subj = subjectMap.get(sid);
+        if (!subj) {
+            subj = {
+                subjectId: sid,
+                title: mod.title,
+                total: 0,
+                solved: 0,
+                correct: 0,
+                wrong: 0,
+                attempts: 0,
+                accuracy: null,
+                byCat: {
+                    rounds: { exists: false, total: 0, solved: 0, correct: 0, wrong: 0, accuracy: null },
+                    ends: { exists: false, total: 0, solved: 0, correct: 0, wrong: 0, accuracy: null },
+                    finals: { exists: false, total: 0, solved: 0, correct: 0, wrong: 0, accuracy: null }
+                },
+                lessons: []
+            };
+            subjectMap.set(sid, subj);
         }
 
-        listEl.appendChild(card);
+        const catBucket = subj.byCat[mod.category];
+        if (catBucket) catBucket.exists = true;
+
+        const lessons = getParsedModuleLessons(mod);
+        for (const l of lessons) {
+            let lCorrect = 0;
+            let lWrong = 0;
+            let lAttempts = 0;
+            for (const qid of l.qids) {
+                const st = answered[qid];
+                if (st === "correct") lCorrect++;
+                else if (st === "wrong") lWrong++;
+                const att = Number(attemptCounts[qid]) || 0;
+                lAttempts += att > 0 ? att : (st ? 1 : 0);
+            }
+            const lSolved = lCorrect + lWrong;
+            const lAcc = lSolved > 0 ? Math.round((lCorrect / lSolved) * 100) : null;
+
+            subj.total += l.total;
+            subj.solved += lSolved;
+            subj.correct += lCorrect;
+            subj.wrong += lWrong;
+            subj.attempts += lAttempts;
+
+            if (catBucket) {
+                catBucket.total += l.total;
+                catBucket.solved += lSolved;
+                catBucket.correct += lCorrect;
+                catBucket.wrong += lWrong;
+            }
+
+            const lessonStat = {
+                mod,
+                categoryLabel: CATEGORY_LABELS[mod.category] || mod.category,
+                lessonId: l.lessonId,
+                lessonLabel: l.lessonLabel,
+                chapterLabel: l.chapterLabel,
+                node: l.node,
+                total: l.total,
+                solved: lSolved,
+                correct: lCorrect,
+                wrong: lWrong,
+                attempts: lAttempts,
+                accuracy: lAcc
+            };
+            subj.lessons.push(lessonStat);
+
+            if (lAttempts >= 10 && lAcc !== null && lAcc < 60) {
+                weakLessonsPool.push(lessonStat);
+            }
+        }
+    }
+
+    const startedSubjects = [];
+    const unstartedSubjects = [];
+    for (const subj of subjectMap.values()) {
+        subj.accuracy = subj.solved > 0 ? Math.round((subj.correct / subj.solved) * 100) : null;
+        for (const catKey of ["rounds", "ends", "finals"]) {
+            const b = subj.byCat[catKey];
+            b.accuracy = b.solved > 0 ? Math.round((b.correct / b.solved) * 100) : null;
+        }
+        if (subj.solved > 0) startedSubjects.push(subj);
+        else unstartedSubjects.push(subj);
+    }
+
+    startedSubjects.sort((a, b) => {
+        const aQualified = a.attempts >= 10 ? 0 : 1;
+        const bQualified = b.attempts >= 10 ? 0 : 1;
+        if (aQualified !== bQualified) return aQualified - bQualified;
+        const aAcc = a.accuracy ?? 101;
+        const bAcc = b.accuracy ?? 101;
+        if (aAcc !== bAcc) return aAcc - bAcc;
+        if (b.wrong !== a.wrong) return b.wrong - a.wrong;
+        return b.solved - a.solved;
     });
+
+    weakLessonsPool.sort((a, b) => {
+        if (a.accuracy !== b.accuracy) return a.accuracy - b.accuracy;
+        if (b.wrong !== a.wrong) return b.wrong - a.wrong;
+        return b.attempts - a.attempts;
+    });
+    const weakLessons = weakLessonsPool.slice(0, 5);
+
+    const milestones = evaluateAndPersistMilestones({
+        allTimeSolved,
+        allTimeAcc,
+        bestStreak: Math.max(currentStreak, bestStreak),
+        mistakesFixed: Number(s.mistakesFixed) || 0,
+        allTimeSeconds,
+        maxDailySolved
+    });
+
+    const data = {
+        range,
+        kpi,
+        streak: currentStreak,
+        bestStreak: Math.max(currentStreak, bestStreak),
+        todaySolved,
+        goal,
+        chartDays,
+        startedSubjects,
+        unstartedSubjects,
+        weakLessons,
+        milestones
+    };
+
+    statsSnapshotCache.sig = sig;
+    statsSnapshotCache.data = data;
+    return data;
+}
+
+function renderStatsKpis(snap) {
+    const sumRow = document.getElementById("stats-summary-row");
+    if (!sumRow) return;
+
+    const { kpi, streak, bestStreak, todaySolved, goal } = snap;
+    const accText = kpi.accuracy !== null ? `${kpi.accuracy}%` : "—";
+    const accTier = getAccuracyTier(kpi.accuracy);
+    const goalPct = Math.min(100, Math.round((todaySolved / goal) * 100));
+    const goalSub = todaySolved >= goal ? "Daily goal reached" : `${goalPct}% of daily goal`;
+    const solvedSub = kpi.solved > 0 ? `${kpi.correct} correct · ${kpi.wrong} wrong` : kpi.periodLabel;
+    const accSub = kpi.solved > 0 ? `${kpi.correct} / ${kpi.solved} correct` : "No questions yet";
+
+    sumRow.innerHTML = `
+        <div class="stats-kpi-card">
+            <div class="stats-kpi-label">Questions solved</div>
+            <div class="stats-kpi-value">${kpi.solved}</div>
+            <div class="stats-kpi-sub">${escapeHtml(solvedSub)}</div>
+        </div>
+        <div class="stats-kpi-card">
+            <div class="stats-kpi-label">Accuracy</div>
+            <div class="stats-kpi-value ${accTier}">${accText}</div>
+            <div class="stats-kpi-sub">${escapeHtml(accSub)}</div>
+        </div>
+        <div class="stats-kpi-card">
+            <div class="stats-kpi-label">
+                <svg class="stats-kpi-icon is-flame" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c2 3 5 5 5 9a5 5 0 1 1-10 0c0-2 1-4 2-5 0 2 1.5 3 2.5 3-.5-2.5.5-5 .5-7z"></path></svg>
+                <span>Streak</span>
+            </div>
+            <div class="stats-kpi-value">${streak} ${streak === 1 ? "day" : "days"}</div>
+            <div class="stats-kpi-sub">best: ${bestStreak} ${bestStreak === 1 ? "day" : "days"}</div>
+        </div>
+        <div class="stats-kpi-card">
+            <div class="stats-kpi-label">Study time</div>
+            <div class="stats-kpi-value">${formatHoursMinutes(kpi.seconds)}</div>
+            <div class="stats-kpi-sub">h:mm · ${escapeHtml(kpi.periodLabel)}</div>
+        </div>
+        <div class="stats-kpi-card">
+            <div class="stats-kpi-label">Today / goal</div>
+            <div class="stats-kpi-value">${todaySolved} / ${goal}</div>
+            <div class="stats-kpi-bar" aria-hidden="true"><div class="stats-kpi-bar-fill" style="width: ${goalPct}%;"></div></div>
+            <div class="stats-kpi-sub">${escapeHtml(goalSub)}</div>
+        </div>
+    `;
+}
+
+function buildRoundedTopBarPath(x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h);
+    if (rad <= 0 || h <= 0) return `M${x},${y} h${w} v${h} h${-w} Z`;
+    return `M${x},${y + rad} Q${x},${y} ${x + rad},${y} H${x + w - rad} Q${x + w},${y} ${x + w},${y + rad} V${y + h} H${x} Z`;
+}
+
+function renderStatsActivityChart(snap) {
+    const wrap = document.getElementById("stats-chart-wrap");
+    const subEl = document.getElementById("stats-chart-sub");
+    if (!wrap) return;
+
+    const days = snap.chartDays;
+    if (subEl) {
+        subEl.textContent = `Last ${days.length} days`;
+    }
+
+    const maxTotal = days.reduce((mx, d) => Math.max(mx, d.total), 0);
+    if (maxTotal === 0) {
+        wrap.innerHTML = `<p class="stats-chart-empty">No activity in the last ${days.length} days yet. Complete a session to see daily progress.</p>`;
+        return;
+    }
+
+    const svgW = 760;
+    const svgH = 210;
+    const padL = 34;
+    const padR = 12;
+    const padT = 14;
+    const padB = 28;
+    const plotW = svgW - padL - padR;
+    const plotH = svgH - padT - padB;
+    const yMax = Math.max(4, Math.ceil(maxTotal / 4) * 4);
+    const labelStep = days.length <= 14 ? 2 : 5;
+    const colW = plotW / days.length;
+    const barW = Math.max(8, Math.min(26, colW * 0.62));
+
+    let gridSvg = "";
+    for (let step = 0; step <= 4; step++) {
+        const val = Math.round((yMax * step) / 4);
+        const y = +(padT + plotH - (plotH * step) / 4).toFixed(1);
+        gridSvg += `<line class="stats-chart-gridline" x1="${padL}" y1="${y}" x2="${svgW - padR}" y2="${y}"></line>`;
+        gridSvg += `<text class="stats-chart-axis-text" x="${padL - 8}" y="${y + 4}" text-anchor="end">${val}</text>`;
+    }
+
+    let barsSvg = "";
+    days.forEach((d, idx) => {
+        const colX = padL + idx * colW;
+        const barX = +(colX + (colW - barW) / 2).toFixed(1);
+        const correctH = (d.correct / yMax) * plotH;
+        const wrongH = (d.wrong / yMax) * plotH;
+        const baseBottom = padT + plotH;
+
+        let segSvg = "";
+        if (d.correct > 0) {
+            const cY = +(baseBottom - correctH).toFixed(1);
+            const cH = +Math.max(2, correctH).toFixed(1);
+            if (d.wrong === 0) {
+                segSvg += `<path class="stats-bar-correct" d="${buildRoundedTopBarPath(barX, cY, barW, cH, 4)}"></path>`;
+            } else {
+                segSvg += `<rect class="stats-bar-correct" x="${barX}" y="${cY}" width="${barW}" height="${cH}"></rect>`;
+            }
+        }
+        if (d.wrong > 0) {
+            const wH = +Math.max(2, wrongH).toFixed(1);
+            const wY = +(baseBottom - correctH - wrongH).toFixed(1);
+            segSvg += `<path class="stats-bar-wrong" d="${buildRoundedTopBarPath(barX, wY, barW, wH, 4)}"></path>`;
+        }
+
+        const showLbl = idx === 0 || idx === days.length - 1 || idx % labelStep === 0;
+        const xLbl = showLbl
+            ? `<text class="stats-chart-axis-text" x="${+(colX + colW / 2).toFixed(1)}" y="${svgH - 8}" text-anchor="middle">${escapeHtml(d.label)}</text>`
+            : "";
+
+        barsSvg += `
+            <g class="stats-bar-col" data-idx="${idx}" tabindex="0" role="button" aria-label="${escapeHtml(d.label)}: ${d.correct} correct, ${d.wrong} wrong">
+                <rect class="stats-bar-hit" x="${+colX.toFixed(1)}" y="${padT}" width="${+colW.toFixed(1)}" height="${plotH}"></rect>
+                ${segSvg}
+                ${xLbl}
+            </g>
+        `;
+    });
+
+    wrap.innerHTML = `
+        <div class="stats-chart-scroll">
+            <svg class="stats-chart-svg" viewBox="0 0 ${svgW} ${svgH}" role="img" aria-label="Daily correct and wrong questions bar chart">
+                ${gridSvg}
+                ${barsSvg}
+            </svg>
+        </div>
+        <div class="stats-chart-tooltip tabular" id="stats-chart-tooltip" hidden></div>
+    `;
+
+    const tooltip = document.getElementById("stats-chart-tooltip");
+    const cols = wrap.querySelectorAll(".stats-bar-col");
+    const showTip = (idx) => {
+        const d = days[idx];
+        if (!d || !tooltip) return;
+        cols.forEach((c, i) => c.classList.toggle("is-active", i === idx));
+        tooltip.innerHTML = `<strong>${escapeHtml(d.label)}</strong> · <span class="fig-correct">${d.correct} correct</span> · <span class="fig-wrong">${d.wrong} wrong</span>`;
+        tooltip.hidden = false;
+    };
+    const hideTip = () => {
+        cols.forEach((c) => c.classList.remove("is-active"));
+        if (tooltip) tooltip.hidden = true;
+    };
+
+    cols.forEach((col) => {
+        const idx = parseInt(col.dataset.idx, 10);
+        col.addEventListener("mouseenter", () => showTip(idx));
+        col.addEventListener("focus", () => showTip(idx));
+        col.addEventListener("click", () => showTip(idx));
+        col.addEventListener("mouseleave", hideTip);
+        col.addEventListener("blur", hideTip);
+    });
+}
+
+function createSubjectMasteryCard(subj) {
+    const card = document.createElement("div");
+    card.className = "stats-subject-card";
+
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "stats-subject-toggle";
+    toggleBtn.setAttribute("aria-expanded", "false");
+
+    const accPart = subj.accuracy !== null ? ` · ${subj.accuracy}%` : "";
+    const top = document.createElement("div");
+    top.className = "stats-subject-top";
+    top.innerHTML = `<span class="stats-subject-name">${escapeHtml(subj.title)}</span>
+                     <span class="stats-subject-summary tabular">${subj.solved} / ${subj.total}${accPart}</span>`;
+
+    const barsWrap = document.createElement("div");
+    barsWrap.className = "stats-cat-bars";
+
+    for (const [catKey, catLabel] of [["rounds", "Rounds"], ["ends", "Ends"], ["finals", "Finals"]]) {
+        const b = subj.byCat[catKey];
+        const tier = b.exists ? getAccuracyTier(b.accuracy) : "is-none";
+        const pctWidth = b.exists && b.accuracy !== null ? b.accuracy : 0;
+        const valText = !b.exists ? "—" : (b.accuracy !== null ? `${b.accuracy}%` : "0%");
+
+        const row = document.createElement("div");
+        row.className = "stats-cat-row";
+        row.innerHTML = `
+            <span class="stats-cat-label">${catLabel}</span>
+            <div class="stats-slim-track" aria-hidden="true"><div class="stats-slim-fill ${tier}" style="width: ${pctWidth}%;"></div></div>
+            <span class="stats-cat-val tabular ${tier}">${valText}</span>
+        `;
+        barsWrap.appendChild(row);
+    }
+
+    toggleBtn.appendChild(top);
+    toggleBtn.appendChild(barsWrap);
+    card.appendChild(toggleBtn);
+
+    if (subj.lessons.length > 0) {
+        const lessonWrap = document.createElement("div");
+        lessonWrap.className = "stats-lesson-list";
+        lessonWrap.style.display = "none";
+
+        subj.lessons.forEach((l) => {
+            const tier = getAccuracyTier(l.accuracy);
+            const pctWidth = l.accuracy !== null ? l.accuracy : 0;
+            const accTxt = l.accuracy !== null ? `${l.accuracy}%` : "—";
+
+            const lRow = document.createElement("div");
+            lRow.className = "stats-lesson-row";
+            lRow.innerHTML = `
+                <div class="stats-lesson-name">${escapeHtml(l.lessonLabel)}<span class="stats-lesson-cat">${escapeHtml(l.categoryLabel)}</span></div>
+                <div class="stats-lesson-meta tabular">
+                    <span>${l.solved}/${l.total}</span>
+                    <div class="stats-lesson-bar-wrap"><div class="stats-slim-track" aria-hidden="true"><div class="stats-slim-fill ${tier}" style="width: ${pctWidth}%;"></div></div></div>
+                    <span class="acc-pill ${tier === "is-none" ? "" : tier}">${accTxt}</span>
+                </div>
+            `;
+            lessonWrap.appendChild(lRow);
+        });
+
+        toggleBtn.addEventListener("click", () => {
+            const isOpen = lessonWrap.style.display !== "none";
+            lessonWrap.style.display = isOpen ? "none" : "flex";
+            toggleBtn.setAttribute("aria-expanded", String(!isOpen));
+        });
+
+        card.appendChild(lessonWrap);
+    }
+
+    return card;
+}
+
+function renderStatsSubjectMastery(snap) {
+    const listEl = document.getElementById("stats-subject-list");
+    const unstartedDetails = document.getElementById("stats-unstarted-details");
+    const unstartedSummary = document.getElementById("stats-unstarted-summary");
+    const unstartedListEl = document.getElementById("stats-unstarted-list");
+    if (!listEl) return;
+
+    listEl.innerHTML = "";
+    snap.startedSubjects.forEach((subj) => {
+        listEl.appendChild(createSubjectMasteryCard(subj));
+    });
+
+    if (unstartedDetails && unstartedListEl && unstartedSummary) {
+        unstartedListEl.innerHTML = "";
+        if (snap.unstartedSubjects.length === 0) {
+            unstartedDetails.style.display = "none";
+        } else {
+            unstartedDetails.style.display = "block";
+            unstartedDetails.open = snap.startedSubjects.length === 0;
+            unstartedSummary.textContent = `Not started subjects (${snap.unstartedSubjects.length})`;
+            snap.unstartedSubjects.forEach((subj) => {
+                unstartedListEl.appendChild(createSubjectMasteryCard(subj));
+            });
+        }
+    }
+}
+
+function renderStatsWeakLessons(snap) {
+    const weakListEl = document.getElementById("stats-weak-list");
+    const weakEmptyEl = document.getElementById("stats-weak-empty");
+    const weakBtn = document.getElementById("stats-weak-btn");
+    if (!weakListEl || !weakEmptyEl || !weakBtn) return;
+
+    weakListEl.innerHTML = "";
+    const weak = snap.weakLessons;
+
+    if (!weak.length) {
+        weakBtn.style.display = "none";
+        weakEmptyEl.textContent = snap.kpi.solved > 0 || snap.startedSubjects.length > 0
+            ? "No weak lessons right now — no lessons with 10+ attempts under 60% accuracy."
+            : "Solve at least 10 questions in a lesson to identify your weakest areas.";
+        return;
+    }
+
+    weakBtn.style.display = "inline-flex";
+    weakEmptyEl.textContent = "";
+    weakBtn.onclick = () => startWeakLessonsSession(null, weak);
+
+    weak.forEach((l) => {
+        const tier = l.accuracy < 50 ? "is-low" : "is-mid";
+        const row = document.createElement("div");
+        row.className = "desk-row-card stats-weak-row";
+
+        const left = document.createElement("div");
+        const title = document.createElement("div");
+        title.style.fontWeight = "600";
+        title.textContent = l.lessonLabel;
+        const meta = document.createElement("div");
+        meta.className = "status-note tabular";
+        meta.style.marginTop = "2px";
+        meta.textContent = `${l.mod.title} · ${l.categoryLabel} · ${l.solved}/${l.total} solved · ${l.attempts} attempts`;
+        left.appendChild(title);
+        left.appendChild(meta);
+
+        const right = document.createElement("div");
+        right.className = "stats-weak-right";
+
+        const barWrap = document.createElement("div");
+        barWrap.className = "stats-weak-bar-wrap";
+        barWrap.innerHTML = `<div class="stats-slim-track" aria-hidden="true"><div class="stats-slim-fill ${tier}" style="width: ${l.accuracy}%;"></div></div>`;
+
+        const pill = document.createElement("span");
+        pill.className = `acc-pill tabular ${tier}`;
+        pill.textContent = `${l.accuracy}%`;
+
+        const pBtn = document.createElement("button");
+        pBtn.type = "button";
+        pBtn.className = "flat-btn";
+        pBtn.textContent = "Practice";
+        pBtn.addEventListener("click", () => startWeakLessonsSession(l));
+
+        right.appendChild(barWrap);
+        right.appendChild(pill);
+        right.appendChild(pBtn);
+        row.appendChild(left);
+        row.appendChild(right);
+        weakListEl.appendChild(row);
+    });
+}
+
+function renderStatsMilestones(snap) {
+    const listEl = document.getElementById("stats-milestones-list");
+    const countEl = document.getElementById("stats-milestones-count");
+    if (!listEl) return;
+
+    const unlockedCount = snap.milestones.filter((m) => Boolean(m.unlockedDate)).length;
+    if (countEl) {
+        countEl.textContent = `${unlockedCount} / ${snap.milestones.length} unlocked`;
+    }
+
+    listEl.innerHTML = snap.milestones.map((m) => {
+        const unlocked = Boolean(m.unlockedDate);
+        const dateTxt = unlocked ? `Unlocked ${formatShortDateLabel(m.unlockedDate)}` : "Locked";
+        return `
+            <div class="stats-milestone-card ${unlocked ? "is-unlocked" : ""}">
+                <div class="stats-milestone-icon" aria-hidden="true">
+                    <svg class="q-icon" viewBox="0 0 24 24">${m.icon}</svg>
+                </div>
+                <div class="stats-milestone-body">
+                    <div class="stats-milestone-title">${escapeHtml(m.title)}</div>
+                    <div class="stats-milestone-date tabular">${escapeHtml(dateTxt)}</div>
+                </div>
+            </div>
+        `;
+    }).join("");
+}
+
+function renderStats() {
+    const rangeTabs = document.getElementById("stats-range-tabs");
+    const periodSub = document.getElementById("stats-period-sub");
+    if (rangeTabs) {
+        rangeTabs.querySelectorAll("[data-srange]").forEach((btn) => {
+            const active = btn.dataset.srange === appState.statsRange;
+            btn.classList.toggle("is-active", active);
+            btn.setAttribute("aria-selected", String(active));
+        });
+    }
+
+    const snap = computeStatsSnapshot(appState.statsRange);
+    if (periodSub) {
+        periodSub.textContent = `${snap.kpi.periodLabel} · updated live from your sessions`;
+    }
+
+    renderStatsKpis(snap);
+    renderStatsActivityChart(snap);
+    renderStatsSubjectMastery(snap);
+    renderStatsWeakLessons(snap);
+    renderStatsMilestones(snap);
 }
 
 /* ---------------- Tools in Question Screen ---------------- */
@@ -3794,9 +4486,24 @@ function bindEvents() {
     // Screen 5 controls
     document.getElementById("clear-history-btn").addEventListener("click", () => {
         appState.store.history = [];
+        appState.storeVersion++;
         cloud.scheduleSync(appState.store);
         renderHistory();
     });
+    const statsRangeTabs = document.getElementById("stats-range-tabs");
+    if (statsRangeTabs) {
+        statsRangeTabs.addEventListener("click", (e) => {
+            const btn = e.target.closest("[data-srange]");
+            if (!btn) return;
+            const nextRange = btn.dataset.srange;
+            if (nextRange !== "7d" && nextRange !== "30d" && nextRange !== "all") return;
+            appState.statsRange = nextRange;
+            try {
+                localStorage.setItem(STATS_RANGE_STORAGE_KEY, nextRange);
+            } catch (_) {}
+            renderStats();
+        });
+    }
     document.getElementById("fav-search-input").addEventListener("input", renderFavorites);
     document.getElementById("fav-subject-filter").addEventListener("change", renderFavorites);
     const mistakesBackBtn = document.getElementById("mistakes-back-btn");

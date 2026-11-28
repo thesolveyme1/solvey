@@ -44,7 +44,9 @@ export function defaultUserData() {
         dailyGoal: 30,        // daily question goal
         dailyLog: {},         // { "YYYY-MM-DD": number }
         examDate: "",         // "YYYY-MM-DD"
-        lastStudy: null       // { modKey, modTitle, category, updatedAt }
+        lastStudy: null,      // { modKey, modTitle, category, updatedAt }
+        mistakesFixed: 0,     // count of previously wrong questions answered right
+        milestones: {}        // { [milestoneId]: "YYYY-MM-DD" }
     };
 }
 
@@ -174,6 +176,8 @@ export function createCloudBridge({ onUserChanged, onDataMerged }) {
                         dailyLog: storeData.dailyLog || {},
                         examDate: storeData.examDate || "",
                         lastStudy: storeData.lastStudy || null,
+                        mistakesFixed: storeData.mistakesFixed || 0,
+                        milestones: storeData.milestones || {},
                         updatedAt: serverTimestamp()
                     },
                     { merge: true }

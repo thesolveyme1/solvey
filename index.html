@@ -566,20 +566,62 @@
 
         <!-- SCREEN 5D: PERSONAL STATS -->
         <section id="view-stats" class="view">
-            <div class="home-controls">
-                <h1 class="setup-title" style="margin: 0;">Personal statistics</h1>
+            <div class="stats-header-row">
+                <div>
+                    <h1 class="setup-title" style="margin: 0;">Your stats</h1>
+                    <p class="home-page-sub" id="stats-period-sub"></p>
+                </div>
+                <div class="filter-tabs stats-range-tabs" id="stats-range-tabs" role="tablist" aria-label="Stats time period">
+                    <button type="button" class="filter-chip" data-srange="7d">7 days</button>
+                    <button type="button" class="filter-chip is-active" data-srange="30d">30 days</button>
+                    <button type="button" class="filter-chip" data-srange="all">All time</button>
+                </div>
             </div>
-            <div class="results-stats-row tabular" id="stats-summary-row"></div>
 
-            <div class="home-controls" style="margin-top: 24px; margin-bottom: 8px;">
-                <h2 class="section-heading-sm" style="margin: 0;">Weakest lessons</h2>
-                <button type="button" class="flat-btn is-primary" id="stats-weak-btn" style="display: none;">Practice my weak lessons</button>
-            </div>
-            <div class="stack-list" id="stats-weak-list"></div>
-            <p class="status-note" id="stats-weak-empty"></p>
+            <div class="stats-kpi-grid tabular" id="stats-summary-row"></div>
 
-            <h2 class="section-heading-sm" style="margin-top: 24px;">Progress by subject &amp; lesson</h2>
-            <div class="stack-list" id="stats-subject-list"></div>
+            <section class="stats-panel" aria-label="Daily activity">
+                <div class="stats-panel-head">
+                    <div>
+                        <h2 class="stats-panel-title">Activity</h2>
+                        <span class="stats-panel-sub" id="stats-chart-sub"></span>
+                    </div>
+                    <div class="stats-chart-legend" aria-hidden="true">
+                        <span class="stats-legend-item"><span class="stats-legend-dot is-correct"></span>Correct</span>
+                        <span class="stats-legend-item"><span class="stats-legend-dot is-wrong"></span>Wrong</span>
+                    </div>
+                </div>
+                <div class="stats-chart-wrap" id="stats-chart-wrap"></div>
+            </section>
+
+            <section class="stats-section-block" aria-label="Subject mastery">
+                <div class="stats-section-head">
+                    <h2 class="section-heading-sm" style="margin: 0;">Subject mastery</h2>
+                    <span class="stats-section-hint">Weakest first (10+ attempts) · click to view lessons</span>
+                </div>
+                <div class="stats-subject-grid" id="stats-subject-list"></div>
+                <details class="stats-unstarted-details" id="stats-unstarted-details" style="display: none;">
+                    <summary class="stats-unstarted-summary" id="stats-unstarted-summary">Not started subjects</summary>
+                    <div class="stats-subject-grid stats-unstarted-grid" id="stats-unstarted-list"></div>
+                </details>
+            </section>
+
+            <section class="stats-section-block" aria-label="Weakest lessons">
+                <div class="stats-section-head">
+                    <h2 class="section-heading-sm" style="margin: 0;">Weakest lessons</h2>
+                    <button type="button" class="flat-btn is-primary" id="stats-weak-btn" style="display: none;">Practice my weak lessons</button>
+                </div>
+                <div class="stack-list" id="stats-weak-list"></div>
+                <p class="status-note" id="stats-weak-empty"></p>
+            </section>
+
+            <section class="stats-section-block" aria-label="Milestones">
+                <div class="stats-section-head">
+                    <h2 class="section-heading-sm" style="margin: 0;">Milestones</h2>
+                    <span class="stats-section-hint tabular" id="stats-milestones-count"></span>
+                </div>
+                <div class="stats-milestones-grid" id="stats-milestones-list"></div>
+            </section>
         </section>
     </div>
 
