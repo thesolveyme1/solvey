@@ -16,6 +16,7 @@ import {
 } from "./store.js";
 
 const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
+const ACTIVE_SESSION_STORAGE_KEY = "solvey_active_session_v1";
 
 const SUBJECT_BANNERS = {
     "Anesthesia & Critical Care": "./banner/anesthesia.webp",
@@ -393,6 +394,69 @@ function getWeakestLessons(allLessons = null) {
     });
 }
 
+function normalizeSessionState(raw) {
+    const queue = Array.isArray(raw && raw.queue) ? raw.queue : [];
+    const qLen = queue.length;
+    const answers = Array.isArray(raw.answers) && raw.answers.length === qLen
+        ? raw.answers.slice()
+        : new Array(qLen).fill(null);
+    const struck = Array.isArray(raw.struck) && raw.struck.length === qLen
+        ? raw.struck.map((a) => (Array.isArray(a) ? a.slice() : []))
+        : queue.map(() => []);
+    const flagged = Array.isArray(raw.flagged) && raw.flagged.length === qLen
+        ? raw.flagged.map(Boolean)
+        : new Array(qLen).fill(false);
+    const skipped = Array.isArray(raw.skipped) && raw.skipped.length === qLen
+        ? raw.skipped.map((v, i) => Boolean(v) && answers[i] === null)
+        : new Array(qLen).fill(false);
+    const idx = Math.max(0, Math.min(qLen - 1, parseInt(raw.index, 10) || 0));
+
+    return {
+        ...raw,
+        queue,
+        answers,
+        struck,
+        flagged,
+        skipped,
+        index: idx,
+        reviewSkippedMode: Boolean(raw.reviewSkippedMode),
+        strikeMode: false
+    };
+}
+
+function saveActiveSessionDraft() {
+    try {
+        if (!appState.session) {
+            localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+            return;
+        }
+        const snap = {
+            ...appState.session,
+            savedAt: Date.now()
+        };
+        delete snap.strikeMode;
+        localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(snap));
+    } catch (_) {}
+}
+
+function loadActiveSessionDraft() {
+    try {
+        const raw = localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.queue) && parsed.queue.length > 0) {
+            return normalizeSessionState(parsed);
+        }
+    } catch (_) {}
+    return null;
+}
+
+function clearActiveSessionDraft() {
+    try {
+        localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+    } catch (_) {}
+}
+
 function startWeakLessonsSession(singleLesson = null) {
     const targets = singleLesson ? [singleLesson] : getWeakestLessons().slice(0, 6);
     if (!targets.length) return;
@@ -441,7 +505,7 @@ function startWeakLessonsSession(singleLesson = null) {
         shuffleOptions: false
     };
 
-    appState.session = {
+    appState.session = normalizeSessionState({
         id: `sess_${Date.now()}`,
         modKey: singleLesson ? singleLesson.mod.key : "weak_lessons",
         modTitle: singleLesson ? `${singleLesson.mod.title} · ${singleLesson.lessonLabel}` : "Weak lessons",
@@ -450,13 +514,16 @@ function startWeakLessonsSession(singleLesson = null) {
         answers: new Array(queue.length).fill(null),
         struck: queue.map(() => []),
         flagged: new Array(queue.length).fill(false),
+        skipped: new Array(queue.length).fill(false),
         index: 0,
         elapsedSec: 0,
         qTimeLeft: 0,
         sessionTimeLeft: 0,
+        reviewSkippedMode: false,
         strikeMode: false
-    };
+    });
 
+    saveActiveSessionDraft();
     openQuestionScreen();
 }
 
@@ -1228,7 +1295,7 @@ function startConfiguredSession(customQueue = null) {
         cloud.scheduleSync(appState.store);
     }
 
-    appState.session = {
+    appState.session = normalizeSessionState({
         id: `sess_${Date.now()}`,
         modKey: mod.key,
         modTitle: mod.title,
@@ -1237,13 +1304,16 @@ function startConfiguredSession(customQueue = null) {
         answers: new Array(queue.length).fill(null),
         struck: queue.map(() => []),
         flagged: new Array(queue.length).fill(false),
+        skipped: new Array(queue.length).fill(false),
         index: 0,
         elapsedSec: 0,
         qTimeLeft: settings.timerType === "per_question" ? (parseInt(settings.timerValue, 10) || 60) : 0,
         sessionTimeLeft: settings.timerType === "session" ? ((parseInt(settings.timerValue, 10) || 20) * 60) : 0,
+        reviewSkippedMode: false,
         strikeMode: false
-    };
+    });
 
+    saveActiveSessionDraft();
     openQuestionScreen();
 }
 
@@ -1253,13 +1323,8 @@ function resumePendingSession(pendingId) {
     appState.store.pendingSessions = appState.store.pendingSessions.filter((x) => x.id !== pendingId);
     cloud.scheduleSync(appState.store);
 
-    const qLen = (p.queue || []).length;
-    appState.session = {
-        ...p,
-        struck: Array.isArray(p.struck) ? p.struck : (p.queue || []).map(() => []),
-        flagged: Array.isArray(p.flagged) ? p.flagged : new Array(qLen).fill(false),
-        strikeMode: false
-    };
+    appState.session = normalizeSessionState(p);
+    saveActiveSessionDraft();
     openQuestionScreen();
 }
 
@@ -1289,6 +1354,9 @@ function startSessionTimer() {
     appState.timerInterval = setInterval(() => {
         if (!appState.session) return;
         appState.session.elapsedSec++;
+        if (appState.session.elapsedSec % 5 === 0) {
+            saveActiveSessionDraft();
+        }
 
         if (appState.session.settings.timerType === "per_question") {
             appState.session.qTimeLeft--;
@@ -1317,6 +1385,31 @@ function openQuestionScreen() {
     startSessionTimer();
 }
 
+function renderQuestionProgressTrack() {
+    const track = document.getElementById("q-progress-track");
+    const sess = appState.session;
+    if (!track || !sess) return;
+    track.innerHTML = "";
+    track.style.gap = sess.queue.length > 60 ? "0px" : "1px";
+
+    sess.queue.forEach((q, idx) => {
+        const seg = document.createElement("div");
+        seg.className = "q-progress-seg";
+        const ans = sess.answers[idx];
+        if (ans !== null) {
+            if (sess.settings.mode === "learning") {
+                seg.classList.add(ans === q.correctIndex ? "is-correct" : "is-wrong");
+            } else {
+                seg.classList.add("is-answered");
+            }
+        } else if (sess.skipped && sess.skipped[idx]) {
+            seg.classList.add("is-skipped");
+        }
+        if (idx === sess.index) seg.classList.add("is-current");
+        track.appendChild(seg);
+    });
+}
+
 function renderQuestionMap() {
     const grid = document.getElementById("qmap-grid");
     const sess = appState.session;
@@ -1338,6 +1431,8 @@ function renderQuestionMap() {
             } else {
                 btn.classList.add("is-answered");
             }
+        } else if (sess.skipped && sess.skipped[idx]) {
+            btn.classList.add("is-skipped");
         }
         if (sess.flagged && sess.flagged[idx]) {
             btn.classList.add("is-flagged");
@@ -1348,6 +1443,7 @@ function renderQuestionMap() {
         });
         grid.appendChild(btn);
     });
+    renderQuestionProgressTrack();
 }
 
 function renderCurrentQuestion() {
@@ -1360,8 +1456,6 @@ function renderCurrentQuestion() {
 
     document.getElementById("q-subject-label").textContent = sess.modTitle;
     document.getElementById("q-counter").textContent = `${sess.index + 1} / ${sess.queue.length}`;
-    const qProg = document.getElementById("q-progress-fill");
-    if (qProg) qProg.style.width = `${((sess.index + 1) / sess.queue.length) * 100}%`;
     document.getElementById("q-lesson-label").textContent = q._chapter || "";
     document.getElementById("q-mode-badge").textContent = isLearning ? "Learning" : "Exam";
 
@@ -1483,9 +1577,34 @@ function renderCurrentQuestion() {
     }
 
     document.getElementById("q-prev-btn").style.visibility = sess.index === 0 ? "hidden" : "visible";
-    document.getElementById("q-next-label").textContent = sess.index + 1 >= sess.queue.length ? "Finish" : "Next";
+    updateNavButtonsInPlace();
 
     renderQuestionMap();
+}
+
+function updateNavButtonsInPlace() {
+    const sess = appState.session;
+    if (!sess) return;
+    const isAnswered = sess.answers[sess.index] !== null;
+    const isSkipped = !isAnswered && Boolean(sess.skipped && sess.skipped[sess.index]);
+
+    const skipBtn = document.getElementById("q-skip-btn");
+    if (skipBtn) {
+        skipBtn.disabled = isAnswered;
+        skipBtn.classList.toggle("is-skipped", isSkipped);
+        const span = skipBtn.querySelector("span");
+        if (span) span.textContent = isSkipped ? "Skipped" : "Skip";
+    }
+
+    const nextLbl = document.getElementById("q-next-label");
+    if (nextLbl) {
+        if (sess.reviewSkippedMode) {
+            const hasMore = findNextPendingIndex(sess, sess.index) >= 0;
+            nextLbl.textContent = hasMore ? "Next" : "Finish";
+        } else {
+            nextLbl.textContent = sess.index + 1 >= sess.queue.length ? "Finish" : "Next";
+        }
+    }
 }
 
 function updateStrikeModeUI() {
@@ -1518,19 +1637,23 @@ function updateMapButtonInPlace(idx) {
     const sess = appState.session;
     if (!sess) return;
     const btn = document.querySelector(`#qmap-grid .qmap-btn[data-qidx="${idx}"]`);
-    if (!btn) return;
-    const q = sess.queue[idx];
-    const ans = sess.answers[idx];
-    btn.className = "qmap-btn tabular";
-    if (idx === sess.index) btn.classList.add("is-current");
-    if (ans !== null) {
-        if (sess.settings.mode === "learning") {
-            btn.classList.add(ans === q.correctIndex ? "is-correct" : "is-wrong");
-        } else {
-            btn.classList.add("is-answered");
+    if (btn) {
+        const q = sess.queue[idx];
+        const ans = sess.answers[idx];
+        btn.className = "qmap-btn tabular";
+        if (idx === sess.index) btn.classList.add("is-current");
+        if (ans !== null) {
+            if (sess.settings.mode === "learning") {
+                btn.classList.add(ans === q.correctIndex ? "is-correct" : "is-wrong");
+            } else {
+                btn.classList.add("is-answered");
+            }
+        } else if (sess.skipped && sess.skipped[idx]) {
+            btn.classList.add("is-skipped");
         }
+        if (sess.flagged && sess.flagged[idx]) btn.classList.add("is-flagged");
     }
-    if (sess.flagged && sess.flagged[idx]) btn.classList.add("is-flagged");
+    renderQuestionProgressTrack();
 }
 
 function updateOptionStatesInPlace(animateNew = false) {
@@ -1601,6 +1724,7 @@ function toggleStrikeOption(optIdx) {
     sess.struck[sess.index] = arr;
     const rows = document.querySelectorAll("#q-options-list .option-row");
     if (rows[optIdx]) rows[optIdx].classList.toggle("is-struck", pos < 0);
+    saveActiveSessionDraft();
 }
 
 function handleOptionSelect(optIdx) {
@@ -1618,6 +1742,7 @@ function handleOptionSelect(optIdx) {
 
     const wasUnanswered = sess.answers[sess.index] === null;
     sess.answers[sess.index] = optIdx;
+    if (sess.skipped) sess.skipped[sess.index] = false;
 
     if (isLearning && wasUnanswered) {
         const isCorrect = optIdx === q.correctIndex;
@@ -1630,7 +1755,9 @@ function handleOptionSelect(optIdx) {
         cloud.scheduleSync(appState.store);
     }
 
+    saveActiveSessionDraft();
     updateOptionStatesInPlace(isLearning && wasUnanswered);
+    updateNavButtonsInPlace();
 
     if (isLearning && wasUnanswered) {
         const expBlock = document.getElementById("q-explanation-block");
@@ -1643,6 +1770,30 @@ function handleOptionSelect(optIdx) {
     }
 }
 
+function skipCurrentQuestion() {
+    const sess = appState.session;
+    if (!sess) return;
+    if (sess.answers[sess.index] !== null) return;
+
+    if (!Array.isArray(sess.skipped)) {
+        sess.skipped = new Array(sess.queue.length).fill(false);
+    }
+    sess.skipped[sess.index] = true;
+    saveActiveSessionDraft();
+    updateMapButtonInPlace(sess.index);
+    updateNavButtonsInPlace();
+
+    if (sess.reviewSkippedMode) {
+        const nextIdx = findNextPendingIndex(sess, sess.index);
+        if (nextIdx >= 0) jumpToQuestion(nextIdx);
+        else requestFinishSession();
+    } else if (sess.index + 1 < sess.queue.length) {
+        jumpToQuestion(sess.index + 1);
+    } else {
+        requestFinishSession();
+    }
+}
+
 function jumpToQuestion(targetIndex) {
     const sess = appState.session;
     if (!sess || targetIndex < 0 || targetIndex >= sess.queue.length) return;
@@ -1651,6 +1802,7 @@ function jumpToQuestion(targetIndex) {
     if (sess.settings.timerType === "per_question") {
         sess.qTimeLeft = parseInt(sess.settings.timerValue, 10) || 60;
     }
+    saveActiveSessionDraft();
     renderCurrentQuestion();
     window.scrollTo({ top: 0, behavior: "auto" });
 
@@ -1676,6 +1828,7 @@ function pauseActiveSession() {
     const existing = appState.store.pendingSessions || [];
     appState.store.pendingSessions = [snapshot, ...existing.filter((x) => x.id !== sess.id)].slice(0, 8);
     cloud.scheduleSync(appState.store);
+    clearActiveSessionDraft();
     appState.session = null;
     navigateTo("home");
 }
@@ -1734,9 +1887,32 @@ function finishActiveSession() {
     appState.store.pendingSessions = (appState.store.pendingSessions || []).filter((x) => x.id !== sess.id);
     cloud.scheduleSync(appState.store);
 
+    clearActiveSessionDraft();
     appState.session = null;
     closeFinishModal();
     openResultsScreen(resultRecord);
+}
+
+function getPendingQuestionIndices(sess) {
+    const skipped = [];
+    const unanswered = [];
+    if (!sess) return { skipped, unanswered };
+    sess.queue.forEach((_, idx) => {
+        if (sess.answers[idx] !== null) return;
+        if (sess.skipped && sess.skipped[idx]) skipped.push(idx);
+        else unanswered.push(idx);
+    });
+    return { skipped, unanswered };
+}
+
+function findNextPendingIndex(sess, afterIndex) {
+    if (!sess) return -1;
+    const { skipped, unanswered } = getPendingQuestionIndices(sess);
+    const nextSkipped = skipped.find((i) => i > afterIndex);
+    if (nextSkipped !== undefined) return nextSkipped;
+    if (skipped.length > 0) return -1;
+    const nextUnanswered = unanswered.find((i) => i > afterIndex);
+    return nextUnanswered !== undefined ? nextUnanswered : -1;
 }
 
 function requestFinishSession() {
@@ -1749,23 +1925,83 @@ function requestFinishSession() {
     }
 
     const total = sess.queue.length;
-    const unanswered = sess.answers.filter((a) => a === null).length;
-    const flagged = (sess.flagged || []).filter(Boolean).length;
-    const answered = total - unanswered;
+    const { skipped, unanswered } = getPendingQuestionIndices(sess);
+    const skippedCount = skipped.length;
+    const unansweredCount = unanswered.length;
+    const pendingCount = skippedCount + unansweredCount;
+    const flaggedCount = (sess.flagged || []).filter(Boolean).length;
+    const answered = total - pendingCount;
 
-    document.getElementById("finish-confirm-summary").textContent =
-        `${answered} of ${total} questions answered.`;
-    document.getElementById("finish-unanswered-count").textContent = String(unanswered);
-    document.getElementById("finish-flagged-count").textContent = String(flagged);
+    const titleEl = document.getElementById("finish-confirm-title");
+    const summaryEl = document.getElementById("finish-confirm-summary");
+    const reviewSkippedBtn = document.getElementById("finish-review-skipped-btn");
+    const confirmBtn = document.getElementById("finish-confirm-btn");
+
+    document.getElementById("finish-skipped-count").textContent = String(skippedCount);
+    document.getElementById("finish-unanswered-count").textContent = String(unansweredCount);
+    document.getElementById("finish-flagged-count").textContent = String(flaggedCount);
 
     const jumpBtn = document.getElementById("finish-jump-flagged-btn");
-    if (jumpBtn) jumpBtn.style.display = flagged > 0 ? "inline-flex" : "none";
+    if (jumpBtn) jumpBtn.style.display = flaggedCount > 0 ? "inline-flex" : "none";
 
-    modal.hidden = false;
-    const focusTarget = (unanswered > 0 || flagged > 0)
-        ? document.getElementById("finish-cancel-btn")
-        : document.getElementById("finish-confirm-btn");
-    if (focusTarget) focusTarget.focus();
+    if (skippedCount > 0) {
+        if (titleEl) titleEl.textContent = "Review skipped questions?";
+        if (summaryEl) {
+            summaryEl.textContent = `You have ${skippedCount} skipped question${skippedCount === 1 ? "" : "s"}${unansweredCount > 0 ? ` and ${unansweredCount} unanswered` : ""}. Go back to them?`;
+        }
+        if (reviewSkippedBtn) {
+            reviewSkippedBtn.style.display = "inline-flex";
+            reviewSkippedBtn.textContent = "Review skipped";
+        }
+        if (confirmBtn) {
+            confirmBtn.textContent = "Finish anyway";
+            confirmBtn.classList.remove("is-primary");
+        }
+        modal.hidden = false;
+        if (reviewSkippedBtn) reviewSkippedBtn.focus();
+    } else if (unansweredCount > 0) {
+        if (titleEl) titleEl.textContent = "Unanswered questions left";
+        if (summaryEl) {
+            summaryEl.textContent = `You have ${unansweredCount} unanswered question${unansweredCount === 1 ? "" : "s"}. Go back to them?`;
+        }
+        if (reviewSkippedBtn) {
+            reviewSkippedBtn.style.display = "inline-flex";
+            reviewSkippedBtn.textContent = "Review unanswered";
+        }
+        if (confirmBtn) {
+            confirmBtn.textContent = "Finish anyway";
+            confirmBtn.classList.remove("is-primary");
+        }
+        modal.hidden = false;
+        if (reviewSkippedBtn) reviewSkippedBtn.focus();
+    } else {
+        if (titleEl) titleEl.textContent = "Finish session?";
+        if (summaryEl) {
+            summaryEl.textContent = flaggedCount > 0
+                ? `${answered} of ${total} answered. You have ${flaggedCount} flagged for review.`
+                : `All ${total} questions answered.`;
+        }
+        if (reviewSkippedBtn) reviewSkippedBtn.style.display = "none";
+        if (confirmBtn) {
+            confirmBtn.textContent = "Finish session";
+            confirmBtn.classList.add("is-primary");
+        }
+        modal.hidden = false;
+        const focusTarget = flaggedCount > 0 ? document.getElementById("finish-cancel-btn") : confirmBtn;
+        if (focusTarget) focusTarget.focus();
+    }
+}
+
+function startReviewSkippedFlow() {
+    const sess = appState.session;
+    if (!sess) return;
+    const { skipped, unanswered } = getPendingQuestionIndices(sess);
+    const targets = skipped.length > 0 ? skipped : unanswered;
+    closeFinishModal();
+    if (!targets.length) return;
+    sess.reviewSkippedMode = true;
+    saveActiveSessionDraft();
+    jumpToQuestion(targets[0]);
 }
 
 function closeFinishModal() {
@@ -1795,11 +2031,62 @@ function closeImageZoom() {
 function handleNextAction() {
     const sess = appState.session;
     if (!sess) return;
+    if (sess.reviewSkippedMode) {
+        const nextIdx = findNextPendingIndex(sess, sess.index);
+        if (nextIdx >= 0) {
+            jumpToQuestion(nextIdx);
+        } else {
+            requestFinishSession();
+        }
+        return;
+    }
     if (sess.index + 1 >= sess.queue.length) requestFinishSession();
     else jumpToQuestion(sess.index + 1);
 }
 
 /* ---------------- SCREEN 4: RESULTS + REVIEW ---------------- */
+
+function renderResultsDonut(correct, wrong, skipped, total) {
+    const wrap = document.getElementById("res-donut-wrap");
+    if (!wrap) return;
+    const safeTotal = Math.max(0, total || 0);
+    const pct = safeTotal > 0 ? Math.round((correct / safeTotal) * 100) : 0;
+
+    const radius = 48;
+    const circumference = 2 * Math.PI * radius;
+    const correctLen = safeTotal > 0 ? (correct / safeTotal) * circumference : 0;
+    const wrongLen = safeTotal > 0 ? (wrong / safeTotal) * circumference : 0;
+    const skippedLen = safeTotal > 0 ? (skipped / safeTotal) * circumference : 0;
+
+    const svgCircles = [
+        `<circle cx="60" cy="60" r="${radius}" fill="none" stroke="var(--track)" stroke-width="12"></circle>`
+    ];
+    if (correctLen > 0) {
+        svgCircles.push(
+            `<circle cx="60" cy="60" r="${radius}" fill="none" stroke="var(--correct)" stroke-width="12" stroke-dasharray="${correctLen.toFixed(2)} ${circumference.toFixed(2)}" stroke-dashoffset="0"></circle>`
+        );
+    }
+    if (wrongLen > 0) {
+        svgCircles.push(
+            `<circle cx="60" cy="60" r="${radius}" fill="none" stroke="var(--wrong)" stroke-width="12" stroke-dasharray="${wrongLen.toFixed(2)} ${circumference.toFixed(2)}" stroke-dashoffset="${(-correctLen).toFixed(2)}"></circle>`
+        );
+    }
+    if (skippedLen > 0) {
+        svgCircles.push(
+            `<circle cx="60" cy="60" r="${radius}" fill="none" stroke="var(--skip)" stroke-width="12" stroke-dasharray="${skippedLen.toFixed(2)} ${circumference.toFixed(2)}" stroke-dashoffset="${(-(correctLen + wrongLen)).toFixed(2)}"></circle>`
+        );
+    }
+
+    wrap.innerHTML = `
+        <svg class="res-donut-svg" viewBox="0 0 120 120" aria-hidden="true">
+            ${svgCircles.join("")}
+        </svg>
+        <div class="res-donut-center">
+            <span class="res-donut-pct tabular">${pct}%</span>
+            <span class="res-donut-frac tabular">${correct} / ${safeTotal}</span>
+        </div>
+    `;
+}
 
 function openResultsScreen(record) {
     appState.results = record;
@@ -1813,13 +2100,14 @@ function openResultsScreen(record) {
     document.getElementById("res-subtitle").textContent =
         `${record.settings.mode === "exam" ? "Exam mode" : "Learning mode"} · ${total} questions · ${formatDuration(record.durationSec)}`;
 
+    renderResultsDonut(record.correct, record.wrong, record.skipped, total);
+
     const statsRow = document.getElementById("res-stats-row");
     statsRow.innerHTML = `
-        <div class="stat-card"><div class="stat-label">Answered</div><div class="stat-value">${answered} / ${total}</div></div>
         <div class="stat-card"><div class="stat-label">Correct</div><div class="stat-value fig-correct">${record.correct}</div></div>
-        <div class="stat-card"><div class="stat-label">Incorrect</div><div class="stat-value fig-wrong">${record.wrong}</div></div>
-        <div class="stat-card"><div class="stat-label">Skipped</div><div class="stat-value">${record.skipped}</div></div>
-        <div class="stat-card"><div class="stat-label">Accuracy</div><div class="stat-value">${acc}%</div></div>
+        <div class="stat-card"><div class="stat-label">Wrong</div><div class="stat-value fig-wrong">${record.wrong}</div></div>
+        <div class="stat-card"><div class="stat-label">Skipped / Unanswered</div><div class="stat-value fig-skip">${record.skipped}</div></div>
+        <div class="stat-card"><div class="stat-label">Answered accuracy</div><div class="stat-value">${acc}%</div></div>
     `;
 
     const retryBtn = document.getElementById("res-retry-mistakes-btn");
@@ -1838,19 +2126,23 @@ function renderResultsReviewList() {
     listEl.innerHTML = "";
 
     const filter = appState.resultsFilter;
+    let shownCount = 0;
 
     rec.queue.forEach((q, idx) => {
         const ans = rec.answers[idx];
         const status = ans === null ? "skipped" : (ans === q.correctIndex ? "correct" : "wrong");
         if (filter !== "all" && status !== filter) return;
+        shownCount++;
 
         const card = document.createElement("div");
-        card.className = `review-card ${status === "correct" ? "is-correct" : (status === "wrong" ? "is-wrong" : "")}`;
+        const statusClass = status === "correct" ? "is-correct" : (status === "wrong" ? "is-wrong" : "is-skipped");
+        card.className = `review-card ${statusClass}`;
 
         const meta = document.createElement("div");
         meta.className = "question-meta-row";
         meta.style.marginBottom = "8px";
-        meta.innerHTML = `<span class="tabular">Question ${idx + 1}</span><span>${status === "correct" ? "Correct" : (status === "wrong" ? "Incorrect" : "Skipped")}</span>`;
+        const statusLabel = status === "correct" ? "Correct" : (status === "wrong" ? "Wrong" : "Skipped / Unanswered");
+        meta.innerHTML = `<span class="tabular">Question ${idx + 1}</span><span>${statusLabel}</span>`;
 
         const stem = document.createElement("div");
         stem.style.fontWeight = "600";
@@ -1860,15 +2152,30 @@ function renderResultsReviewList() {
         stem.setAttribute("dir", hasArabic(q.q) ? "rtl" : "ltr");
         stem.textContent = q.q;
 
+        card.appendChild(meta);
+        card.appendChild(stem);
+
+        const imgSrc = resolveMediaPath(q.img);
+        if (imgSrc) {
+            const media = document.createElement("div");
+            media.className = "question-media";
+            media.style.marginBottom = "10px";
+            const img = document.createElement("img");
+            img.src = imgSrc;
+            img.alt = `Question ${idx + 1} figure`;
+            img.loading = "lazy";
+            media.appendChild(img);
+            card.appendChild(media);
+        }
+
         const ansLines = document.createElement("div");
         ansLines.style.fontSize = "0.9rem";
         ansLines.style.color = "var(--muted)";
-        const yourTxt = ans !== null ? `${OPTION_LETTERS[ans]}. ${q.o[ans] || ""}` : "None";
+        const yourTxt = ans !== null ? `${OPTION_LETTERS[ans]}. ${q.o[ans] || ""}` : "None (skipped / unanswered)";
         const keyTxt = `${OPTION_LETTERS[q.correctIndex]}. ${q.o[q.correctIndex] || ""}`;
-        ansLines.innerHTML = `<div>Your answer: <span style="color: var(--text);">${escapeHtml(yourTxt)}</span></div><div>Key: <span class="fig-correct">${escapeHtml(keyTxt)}</span></div>`;
+        const yourColor = status === "wrong" ? "var(--wrong-text)" : (status === "correct" ? "var(--correct-text)" : "var(--skip-text)");
+        ansLines.innerHTML = `<div>Your answer: <span style="color: ${yourColor}; font-weight: 600;">${escapeHtml(yourTxt)}</span></div><div>Correct answer: <span class="fig-correct" style="font-weight: 600;">${escapeHtml(keyTxt)}</span></div>`;
 
-        card.appendChild(meta);
-        card.appendChild(stem);
         card.appendChild(ansLines);
 
         const cleanRevExp = (q.explanation || "").trim();
@@ -1892,6 +2199,15 @@ function renderResultsReviewList() {
 
         listEl.appendChild(card);
     });
+
+    if (shownCount === 0) {
+        const empty = document.createElement("p");
+        empty.className = "status-note";
+        empty.textContent = filter === "wrong"
+            ? "No wrong questions in this session."
+            : (filter === "skipped" ? "No skipped questions in this session." : "No matching questions.");
+        listEl.appendChild(empty);
+    }
 }
 
 /* ---------------- SCREEN 5: HISTORY, FAVORITES, MISTAKES, STATS ---------------- */
@@ -2291,6 +2607,7 @@ function toggleQuestionFlag() {
         sess.flagged = new Array(sess.queue.length).fill(false);
     }
     sess.flagged[sess.index] = !sess.flagged[sess.index];
+    saveActiveSessionDraft();
     updateToolsInPlace();
     updateMapButtonInPlace(sess.index);
 }
@@ -2627,6 +2944,8 @@ function bindEvents() {
             jumpToQuestion(appState.session.index - 1);
         }
     });
+    const skipBtn = document.getElementById("q-skip-btn");
+    if (skipBtn) skipBtn.addEventListener("click", skipCurrentQuestion);
     document.getElementById("q-next-btn").addEventListener("click", handleNextAction);
 
     const reviewBtn = document.getElementById("tool-review-btn");
@@ -2666,10 +2985,14 @@ function bindEvents() {
     const finishModal = document.getElementById("finish-confirm-modal");
     const finishCancelBtn = document.getElementById("finish-cancel-btn");
     const finishConfirmBtn = document.getElementById("finish-confirm-btn");
+    const finishReviewSkippedBtn = document.getElementById("finish-review-skipped-btn");
     const finishJumpBtn = document.getElementById("finish-jump-flagged-btn");
     if (finishModal && finishCancelBtn && finishConfirmBtn) {
         finishCancelBtn.addEventListener("click", closeFinishModal);
         finishConfirmBtn.addEventListener("click", finishActiveSession);
+        if (finishReviewSkippedBtn) {
+            finishReviewSkippedBtn.addEventListener("click", startReviewSkippedFlow);
+        }
         finishModal.addEventListener("click", (e) => {
             if (e.target === finishModal) closeFinishModal();
         });
@@ -2866,6 +3189,16 @@ function bindEvents() {
     });
 
     // Screen 4 controls
+    const resReviewBtn = document.getElementById("res-review-btn");
+    if (resReviewBtn) {
+        resReviewBtn.addEventListener("click", () => {
+            const sec = document.getElementById("res-review-section");
+            if (sec) {
+                const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                sec.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "start" });
+            }
+        });
+    }
     document.querySelectorAll("#res-filter-tabs .filter-chip").forEach((btn) => {
         btn.addEventListener("click", () => {
             document.querySelectorAll("#res-filter-tabs .filter-chip").forEach((b) => b.classList.remove("is-active"));
@@ -2919,10 +3252,20 @@ function bindEvents() {
             }
         };
     } catch (_) { }
+    window.addEventListener("beforeunload", saveActiveSessionDraft);
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden && appState.session) saveActiveSessionDraft();
+    });
 }
 
 bindEvents();
-renderHome();
+const restoredDraft = loadActiveSessionDraft();
+if (restoredDraft) {
+    appState.session = restoredDraft;
+    openQuestionScreen();
+} else {
+    renderHome();
+}
 cloud.init().then(() => {
     updateAuthUI();
     preloadAllModules();

@@ -311,7 +311,7 @@
                         </button>
                     </div>
                 </div>
-                <div class="q-progress-track">
+                <div class="q-progress-track" id="q-progress-track">
                     <div class="q-progress-fill" id="q-progress-fill"></div>
                 </div>
             </div>
@@ -322,6 +322,7 @@
                     <div class="qmap-legend" id="qmap-legend" aria-label="Question map legend">
                         <span class="qmap-legend-item"><span class="qmap-dot is-correct"></span>Correct</span>
                         <span class="qmap-legend-item"><span class="qmap-dot is-wrong"></span>Wrong</span>
+                        <span class="qmap-legend-item"><span class="qmap-dot is-skipped"></span>Skipped</span>
                         <span class="qmap-legend-item"><span class="qmap-dot is-flagged"></span>Flagged</span>
                         <span class="qmap-legend-item"><span class="qmap-dot is-unanswered"></span>Unanswered</span>
                     </div>
@@ -399,6 +400,9 @@
                                 <svg class="q-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg>
                                 <span>Previous</span>
                             </button>
+                            <button type="button" class="q-skip-btn" id="q-skip-btn">
+                                <span>Skip</span>
+                            </button>
                             <button type="button" class="q-next-btn" id="q-next-btn">
                                 <span id="q-next-label">Next</span>
                                 <svg class="q-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
@@ -412,30 +416,38 @@
 
         <!-- SCREEN 4: RESULTS + REVIEW -->
         <section id="view-results" class="view">
-            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+            <div class="results-header-row">
                 <div>
                     <h1 class="setup-title" id="res-title">Session complete</h1>
                     <p class="home-sub" id="res-subtitle"></p>
                 </div>
-                <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-                    <button type="button" class="flat-btn is-primary" id="res-retry-mistakes-btn" style="display: none;">Retry mistakes only</button>
+                <div class="results-top-actions">
+                    <button type="button" class="flat-btn is-primary" id="res-review-btn">Review answers</button>
+                    <button type="button" class="flat-btn" id="res-retry-mistakes-btn" style="display: none;">Retry wrong questions</button>
                     <button type="button" class="flat-btn" id="res-same-settings-btn">Same settings again</button>
-                    <button type="button" class="text-link" id="res-home-btn">Subjects</button>
+                    <button type="button" class="text-link" id="res-home-btn">Back to home</button>
                 </div>
             </div>
 
-            <div class="results-stats-row tabular" id="res-stats-row"></div>
-
-            <div class="home-controls" style="margin-top: 24px; margin-bottom: 12px;">
-                <h2 class="section-heading-sm" style="margin: 0;">Question review</h2>
-                <div class="filter-tabs" id="res-filter-tabs">
-                    <button type="button" class="filter-chip is-active" data-rfilter="all">All</button>
-                    <button type="button" class="filter-chip" data-rfilter="wrong">Incorrect</button>
-                    <button type="button" class="filter-chip" data-rfilter="correct">Correct</button>
-                    <button type="button" class="filter-chip" data-rfilter="skipped">Skipped</button>
+            <div class="results-summary-card">
+                <div class="res-donut-wrap" id="res-donut-wrap" aria-label="Score chart"></div>
+                <div class="results-counts-col">
+                    <div class="results-stats-row tabular" id="res-stats-row"></div>
                 </div>
             </div>
-            <div class="review-list" id="res-review-list"></div>
+
+            <div id="res-review-section">
+                <div class="home-controls" style="margin-top: 24px; margin-bottom: 12px;">
+                    <h2 class="section-heading-sm" style="margin: 0;">Question review</h2>
+                    <div class="filter-tabs" id="res-filter-tabs">
+                        <button type="button" class="filter-chip is-active" data-rfilter="all">All</button>
+                        <button type="button" class="filter-chip" data-rfilter="wrong">Wrong only</button>
+                        <button type="button" class="filter-chip" data-rfilter="skipped">Skipped only</button>
+                        <button type="button" class="filter-chip" data-rfilter="correct">Correct</button>
+                    </div>
+                </div>
+                <div class="review-list" id="res-review-list"></div>
+            </div>
         </section>
 
         <!-- SCREEN 5A: HISTORY -->
@@ -498,6 +510,10 @@
             <p class="solvey-modal-sub" id="finish-confirm-summary"></p>
             <div class="finish-confirm-counts tabular">
                 <div class="finish-count-box">
+                    <span class="finish-count-label">Skipped</span>
+                    <strong class="finish-count-num is-skip" id="finish-skipped-count">0</strong>
+                </div>
+                <div class="finish-count-box">
                     <span class="finish-count-label">Unanswered</span>
                     <strong class="finish-count-num" id="finish-unanswered-count">0</strong>
                 </div>
@@ -509,7 +525,8 @@
             <div class="solvey-modal-actions">
                 <button type="button" class="text-link is-accent" id="finish-jump-flagged-btn" style="display: none; margin-inline-end: auto;">Jump to flagged</button>
                 <button type="button" class="flat-btn" id="finish-cancel-btn">Keep solving</button>
-                <button type="button" class="flat-btn is-primary" id="finish-confirm-btn">Finish session</button>
+                <button type="button" class="flat-btn" id="finish-confirm-btn">Finish anyway</button>
+                <button type="button" class="flat-btn is-primary" id="finish-review-skipped-btn" style="display: none;">Review skipped</button>
             </div>
         </div>
     </div>
