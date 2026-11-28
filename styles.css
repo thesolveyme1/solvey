@@ -298,7 +298,9 @@ a:hover {
 
 /* Main Top Nav (Full Width, 64px) */
 .topbar {
+    box-sizing: border-box;
     width: 100%;
+    max-width: 100%;
     min-height: 64px;
     display: grid;
     grid-template-columns: 1fr auto 1fr;
@@ -314,6 +316,7 @@ a:hover {
     display: flex;
     align-items: center;
     gap: var(--sp-1);
+    min-width: 0;
 }
 
 .topbar-title {
@@ -367,6 +370,7 @@ a:hover {
     align-items: center;
     gap: 10px;
     flex-wrap: nowrap;
+    min-width: 0;
 }
 
 .text-link {
@@ -1494,6 +1498,7 @@ a:hover {
         opacity: 0;
         transform: translateY(8px);
     }
+
     to {
         opacity: 1;
         transform: translateY(0);
@@ -1504,6 +1509,7 @@ a:hover {
     from {
         stroke-dashoffset: 28;
     }
+
     to {
         stroke-dashoffset: 0;
     }
@@ -1514,6 +1520,7 @@ a:hover {
         opacity: 0;
         transform: translateY(6px);
     }
+
     to {
         opacity: 1;
         transform: translateY(0);
@@ -1521,18 +1528,43 @@ a:hover {
 }
 
 @keyframes optShake {
-    0% { transform: translateX(0); }
-    20% { transform: translateX(-6px); }
-    40% { transform: translateX(6px); }
-    60% { transform: translateX(-4px); }
-    80% { transform: translateX(4px); }
-    100% { transform: translateX(0); }
+    0% {
+        transform: translateX(0);
+    }
+
+    20% {
+        transform: translateX(-6px);
+    }
+
+    40% {
+        transform: translateX(6px);
+    }
+
+    60% {
+        transform: translateX(-4px);
+    }
+
+    80% {
+        transform: translateX(4px);
+    }
+
+    100% {
+        transform: translateX(0);
+    }
 }
 
 @keyframes favPop {
-    0% { transform: scale(1); }
-    50% { transform: scale(1.22); }
-    100% { transform: scale(1); }
+    0% {
+        transform: scale(1);
+    }
+
+    50% {
+        transform: scale(1.22);
+    }
+
+    100% {
+        transform: scale(1);
+    }
 }
 
 #question-fade.is-entering {
@@ -2517,6 +2549,7 @@ a:hover {
 
 /* RESPONSIVE UNDER 700px */
 @media (max-width: 700px) {
+
     .desk-shell,
     .page-shell {
         width: 100%;
@@ -2627,13 +2660,33 @@ a:hover {
     }
 }
 
-/* TABLET / COMPACT HEADER UNDER 900px */
+/* TABLET / LAPTOP HEADER UNDER 1200px */
+@media (max-width: 1200px) {
+    .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 24px;
+    }
+
+    .main-nav {
+        margin: 0 auto;
+    }
+
+    .main-nav .text-link {
+        padding: 10px 14px;
+        font-size: 15px;
+    }
+}
+
+/* COMPACT HEADER UNDER 900px */
 @media (max-width: 900px) {
     .topbar {
         display: flex;
         flex-wrap: wrap;
         gap: 6px 12px;
-        padding: 10px 16px 0;
+        padding: 10px 24px 0;
         margin-bottom: 24px;
     }
 
@@ -2659,8 +2712,10 @@ a:hover {
         width: 100%;
         flex-wrap: nowrap;
         overflow-x: auto;
+        justify-content: center;
         gap: 6px;
         padding: 6px 0;
+        margin: 0;
         border-top: 1px solid var(--divider);
         scrollbar-width: none;
     }
@@ -2678,8 +2733,16 @@ a:hover {
     }
 }
 
-/* MOBILE QUESTION TOPBAR UNDER 640px */
+/* MOBILE HEADER & QUESTION TOPBAR UNDER 640px */
 @media (max-width: 640px) {
+    .topbar {
+        padding: 10px 16px 0;
+    }
+
+    .main-nav {
+        justify-content: flex-start;
+    }
+
     .question-topbar {
         display: flex;
         align-items: center;
@@ -2714,6 +2777,7 @@ a:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
+
     *,
     *::before,
     *::after {
