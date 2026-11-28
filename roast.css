@@ -1,4 +1,4 @@
-/* Hero Roast Banner — inherits 4 themes from styles.css variables */
+/* Hero Roast Banner — Pixel Mascot + Stepped Speech Bubble */
 
 :root,
 [data-theme="charcoal"],
@@ -8,7 +8,7 @@
 }
 
 [data-theme="light"] {
-    --roast-gold: #8a5a00;
+    --roast-gold: #f5c542;
 }
 
 .roast-banner {
@@ -16,34 +16,141 @@
     border: 1px solid var(--border);
     border-radius: 14px;
     box-shadow: var(--shadow);
-    padding: 20px;
+    padding: 24px 24px 20px;
     margin-bottom: 40px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    align-items: center;
+    gap: 18px;
+    min-width: 0;
 }
 
-.roast-top {
+.roast-mascot-stage {
+    width: 100%;
+    padding: 8px 10px 0;
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+}
+
+/* Stepped 4px pixel-art speech bubble (no smooth border-radius) */
+.roast-pixel-bubble {
+    position: relative;
+    width: calc(100% - 16px);
+    max-width: 780px;
+    min-width: 0;
+    min-height: 92px;
+    margin: 0 auto 24px;
+    padding: 18px 22px;
+    background-color: #0d1117;
+    color: #f3f6fb;
+    border-radius: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow:
+        0 -4px 0 0 #0d1117,
+        0 4px 0 0 #0d1117,
+        -4px 0 0 0 #0d1117,
+        4px 0 0 0 #0d1117,
+        -4px -4px 0 0 #3ecf8e,
+        4px -4px 0 0 #3ecf8e,
+        -4px 4px 0 0 #3ecf8e,
+        4px 4px 0 0 #3ecf8e,
+        0 -8px 0 0 #3ecf8e,
+        0 8px 0 0 #3ecf8e,
+        -8px 0 0 0 #3ecf8e,
+        8px 0 0 0 #3ecf8e;
+}
+
+.roast-bubble-tail {
+    position: absolute;
+    left: 50%;
+    bottom: -20px;
+    transform: translateX(-50%);
+    width: 24px;
+    height: 16px;
+    display: block;
+    pointer-events: none;
 }
 
 .roast-message {
     margin: 0;
-    flex: 1;
+    width: 100%;
     min-width: 0;
-    font-size: clamp(19px, 2.4vw, 24px);
-    line-height: 1.45;
+    font-family: "Press Start 2P", system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
+    font-size: 13px;
+    line-height: 1.9;
+    letter-spacing: 0.01em;
+    font-weight: 400;
+    color: #f3f6fb;
+    text-align: center;
+    overflow-wrap: break-word;
+    word-break: normal;
+}
+
+.roast-message.is-rtl {
+    font-family: var(--font-ui);
+    font-size: 17px;
+    line-height: 1.65;
     font-weight: 500;
-    color: var(--text);
-    overflow-wrap: anywhere;
 }
 
 .roast-gold {
     color: var(--roast-gold);
-    font-weight: 700;
+    font-weight: inherit;
+}
+
+.roast-cursor {
+    display: inline-block;
+    margin-inline-start: 2px;
+    color: #3ecf8e;
+    animation: roastCursorBlink 700ms steps(2) infinite;
+}
+
+@keyframes roastCursorBlink {
+    0%, 49% {
+        opacity: 1;
+    }
+    50%, 100% {
+        opacity: 0;
+    }
+}
+
+.roast-mascot-wrap {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+}
+
+@keyframes devilBob {
+    0%, 100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(-4px);
+    }
+}
+
+.roast-devil-img {
+    display: block;
+    height: 200px;
+    width: auto;
+    max-width: 100%;
+    image-rendering: crisp-edges;
+    image-rendering: pixelated;
+    animation: devilBob 900ms steps(2) infinite;
+    user-select: none;
+}
+
+.roast-controls-bar {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
 }
 
 .roast-next-btn {
@@ -79,6 +186,7 @@
 }
 
 .roast-badge {
+    width: 100%;
     border: 1px dashed var(--border);
     border-radius: 12px;
     background-color: var(--option);
@@ -179,21 +287,45 @@
 
 @media (max-width: 640px) {
     .roast-banner {
-        padding: 16px;
+        padding: 16px 14px;
+        gap: 14px;
     }
 
-    .roast-top {
-        flex-direction: column;
+    .roast-mascot-stage {
+        padding: 8px 8px 0;
+    }
+
+    .roast-pixel-bubble {
+        width: calc(100% - 16px);
+        min-height: 76px;
+        padding: 14px 14px;
+        margin-bottom: 22px;
+    }
+
+    .roast-message {
+        font-size: 10.5px;
+        line-height: 1.85;
+    }
+
+    .roast-devil-img {
+        height: 140px;
+    }
+
+    .roast-controls-bar {
+        flex-direction: column-reverse;
         align-items: stretch;
-        gap: 12px;
     }
 
-    .roast-next-btn {
-        align-self: flex-start;
+    .roast-next-btn,
+    .roast-vip-btn {
+        width: 100%;
+        justify-content: center;
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .roast-devil-img,
+    .roast-cursor,
     .roast-toast {
         animation: none !important;
         transition: none !important;

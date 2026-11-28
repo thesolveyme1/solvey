@@ -1,4 +1,4 @@
-// Daily Hero Roast Banner — Africa/Cairo day rollover, DOM-only text nodes, zero persistence
+// Daily Hero Roast Banner — Africa/Cairo day rollover, DOM-only text nodes, pixel typewriter
 
 const ROAST_MESSAGES = [
     [
@@ -79,24 +79,35 @@ export function getRoastIndexForDay(dayNumber, offset = 0) {
     return (((dayNumber + offset) % n) + n) % n;
 }
 
-function renderRoastMessage(container, segments) {
-    if (!container) return;
+function renderSegmentsUpTo(container, segments, charLimit, showCursor) {
     while (container.firstChild) {
         container.removeChild(container.firstChild);
     }
+    let remaining = charLimit;
     for (const seg of segments) {
+        if (remaining <= 0) break;
+        const slice = seg.text.slice(0, remaining);
+        remaining -= slice.length;
+        if (!slice) continue;
         if (seg.type === "gold") {
             const strong = document.createElement("strong");
             strong.className = "roast-gold";
-            strong.textContent = seg.text;
+            strong.textContent = slice;
             container.appendChild(strong);
         } else if (seg.type === "em") {
             const em = document.createElement("em");
-            em.textContent = seg.text;
+            em.textContent = slice;
             container.appendChild(em);
         } else {
-            container.appendChild(document.createTextNode(seg.text));
+            container.appendChild(document.createTextNode(slice));
         }
+    }
+    if (showCursor) {
+        const cursor = document.createElement("span");
+        cursor.className = "roast-cursor";
+        cursor.setAttribute("aria-hidden", "true");
+        cursor.textContent = "_";
+        container.appendChild(cursor);
     }
 }
 
@@ -110,10 +121,39 @@ function initRoastBanner() {
     let activeDay = getCairoDayNumber();
     let manualOffset = 0;
     let toastTimer = null;
+    let typeTimer = null;
+
+    const stopTypewriter = () => {
+        if (typeTimer) {
+            clearInterval(typeTimer);
+            typeTimer = null;
+        }
+    };
 
     const updateMessage = () => {
+        stopTypewriter();
         const idx = getRoastIndexForDay(activeDay, manualOffset);
-        renderRoastMessage(msgEl, ROAST_MESSAGES[idx]);
+        const segments = ROAST_MESSAGES[idx];
+        const fullText = segments.map((s) => s.text).join("");
+        const isArabic = /[\u0600-\u06FF]/.test(fullText);
+        msgEl.setAttribute("dir", isArabic ? "rtl" : "ltr");
+        msgEl.classList.toggle("is-rtl", isArabic);
+
+        const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (prefersReduced || fullText.length === 0) {
+            renderSegmentsUpTo(msgEl, segments, fullText.length, false);
+            return;
+        }
+
+        let count = 0;
+        const total = fullText.length;
+        renderSegmentsUpTo(msgEl, segments, 0, true);
+        typeTimer = setInterval(() => {
+            count = Math.min(total, count + 2);
+            const done = count >= total;
+            renderSegmentsUpTo(msgEl, segments, count, !done);
+            if (done) stopTypewriter();
+        }, 22);
     };
 
     const checkDayRollover = () => {
