@@ -40,6 +40,9 @@ const appState = {
     session: null,       // active quiz session
     results: null,       // current viewed session result
     resultsFilter: "all",
+    mistakesSubject: null,
+    mistakesCategory: "all",
+    modulesPreloaded: false,
     timerInterval: null,
     autoFinishTimer: null
 };
@@ -135,6 +138,8 @@ function navigateTo(navKey) {
         setView("view-favorites");
         renderFavorites();
     } else if (navKey === "mistakes") {
+        appState.mistakesSubject = null;
+        appState.mistakesCategory = "all";
         setView("view-mistakes");
         renderMistakes();
     } else if (navKey === "stats") {
@@ -226,9 +231,9 @@ async function preloadAllModules() {
             await cloud.loadModuleTree(mod, appState.modulesCache, appState.cloudChecked);
         })
     );
+    appState.modulesPreloaded = true;
     renderHome();
     populateFavoritesSubjectFilter();
-    populateMistakesSubjectFilter();
     if (appState.activeNav === "stats") renderStats();
     if (appState.activeNav === "mistakes") renderMistakes();
 }
@@ -2498,22 +2503,45 @@ function renderFavorites() {
     });
 }
 
-function populateMistakesSubjectFilter() {
-    const sel = document.getElementById("mistakes-subject-filter");
-    if (!sel) return;
-    const current = sel.value || "all";
-    sel.innerHTML = `<option value="all">All subjects</option>`;
-    const seen = new Set();
-    YEAR5_MODULES.forEach((m) => {
-        const sid = m.subjectKey || m.title;
-        if (seen.has(sid)) return;
-        seen.add(sid);
-        const opt = document.createElement("option");
-        opt.value = sid;
-        opt.textContent = m.title;
-        sel.appendChild(opt);
+const MISTAKE_CATEGORY_ORDER = ["rounds", "ends", "finals"];
+
+function collectMistakesBySubject() {
+    const bySubject = new Map();
+    const subjectOrder = [];
+
+    YEAR5_MODULES.forEach((mod) => {
+        const tree = appState.modulesCache[mod.key];
+        if (!tree) return;
+        const sid = mod.subjectKey || mod.title;
+        const qs = extractQuestions(tree);
+        for (const q of qs) {
+            const qid = getQuestionId(q, mod.key);
+            if (appState.store.answered[qid] !== "wrong") continue;
+            if (!bySubject.has(sid)) {
+                bySubject.set(sid, {
+                    subjectId: sid,
+                    title: mod.title,
+                    items: [],
+                    byCat: { rounds: [], ends: [], finals: [] }
+                });
+                subjectOrder.push(sid);
+            }
+            const grp = bySubject.get(sid);
+            const item = { qid, mod, category: mod.category, raw: q };
+            grp.items.push(item);
+            if (!grp.byCat[mod.category]) grp.byCat[mod.category] = [];
+            grp.byCat[mod.category].push(item);
+        }
     });
-    sel.value = Array.from(sel.options).some((o) => o.value === current) ? current : "all";
+
+    return { bySubject, subjectOrder };
+}
+
+function openMistakeSubject(subjectId, category = "all") {
+    appState.mistakesSubject = subjectId;
+    appState.mistakesCategory = category || "all";
+    renderMistakes();
+    window.scrollTo({ top: 0, behavior: "auto" });
 }
 
 function resolveWrongChoiceIndex(q, qid) {
@@ -2605,186 +2633,290 @@ function practiceSubjectMistakes(group) {
     openQuestionScreen();
 }
 
-function renderMistakes() {
-    const listEl = document.getElementById("mistakes-list");
-    const emptyEl = document.getElementById("mistakes-empty");
-    const filterSel = document.getElementById("mistakes-subject-filter");
-    if (!listEl || !emptyEl) return;
+function buildMistakeQuestionCard({ qid, mod, raw }) {
+    const card = document.createElement("article");
+    card.className = "question-card mistake-q-card";
 
-    populateMistakesSubjectFilter();
-    const selectedSubject = filterSel ? filterSel.value || "all" : "all";
-    listEl.innerHTML = "";
+    const metaRow = document.createElement("div");
+    metaRow.className = "question-meta-row";
+    const chapSpan = document.createElement("span");
+    chapSpan.textContent = raw._chapter || "";
+    const examBadge = document.createElement("span");
+    examBadge.className = "mistake-exam-badge";
+    examBadge.textContent = getShortModuleLabel(mod);
+    metaRow.appendChild(chapSpan);
+    metaRow.appendChild(examBadge);
+    card.appendChild(metaRow);
 
-    const bySubject = new Map();
-    const subjectOrder = [];
+    const stem = document.createElement("h3");
+    stem.className = "question-stem";
+    stem.setAttribute("dir", hasArabic(raw.q) ? "rtl" : "ltr");
+    stem.textContent = raw.q || "";
+    card.appendChild(stem);
 
-    YEAR5_MODULES.forEach((mod) => {
-        const tree = appState.modulesCache[mod.key];
-        if (!tree) return;
-        const sid = mod.subjectKey || mod.title;
-        const qs = extractQuestions(tree);
-        for (const q of qs) {
-            const qid = getQuestionId(q, mod.key);
-            if (appState.store.answered[qid] !== "wrong") continue;
-            if (!bySubject.has(sid)) {
-                bySubject.set(sid, { subjectId: sid, title: mod.title, items: [] });
-                subjectOrder.push(sid);
+    const imgSrc = resolveMediaPath(raw.img);
+    if (imgSrc) {
+        const media = document.createElement("div");
+        media.className = "question-media";
+        const img = document.createElement("img");
+        img.src = imgSrc;
+        img.alt = "Question figure";
+        img.loading = "lazy";
+        img.tabIndex = 0;
+        img.setAttribute("role", "button");
+        img.setAttribute("aria-label", "Zoom question image");
+        img.addEventListener("click", () => openImageZoom(img.src));
+        img.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                openImageZoom(img.src);
             }
-            bySubject.get(sid).items.push({ qid, mod, raw: q });
+        });
+        const hint = document.createElement("span");
+        hint.className = "q-media-hint";
+        hint.textContent = "Tap image to zoom";
+        media.appendChild(img);
+        media.appendChild(hint);
+        card.appendChild(media);
+    }
+
+    const opts = Array.isArray(raw.o) ? raw.o : [];
+    const correctIdx = getQuestionCorrectIndex(raw);
+    const wrongIdx = resolveWrongChoiceIndex(raw, qid);
+
+    const optsList = document.createElement("ul");
+    optsList.className = "options-list";
+
+    opts.forEach((optText, idx) => {
+        const li = document.createElement("li");
+        li.className = "option-row";
+
+        const optDiv = document.createElement("div");
+        optDiv.className = "option-btn is-static";
+        optDiv.setAttribute("dir", hasArabic(optText) ? "rtl" : "ltr");
+
+        const letter = document.createElement("span");
+        letter.className = "option-letter";
+        letter.textContent = OPTION_LETTERS[idx] || String(idx + 1);
+
+        const textSpan = document.createElement("span");
+        textSpan.className = "option-text";
+        textSpan.textContent = optText;
+
+        const fb = document.createElement("span");
+        fb.className = "option-feedback";
+        if (idx === correctIdx) {
+            optDiv.classList.add("is-correct");
+            fb.innerHTML = `<svg class="q-icon" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"></path></svg><span class="option-feedback-label">Correct</span>`;
+        } else if (idx === wrongIdx) {
+            optDiv.classList.add("is-wrong");
+            fb.innerHTML = `<svg class="q-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"></path></svg><span class="option-feedback-label">Your answer</span>`;
         }
+
+        optDiv.appendChild(letter);
+        optDiv.appendChild(textSpan);
+        optDiv.appendChild(fb);
+        li.appendChild(optDiv);
+        optsList.appendChild(li);
     });
+    card.appendChild(optsList);
 
-    const visibleGroups = subjectOrder
-        .map((sid) => bySubject.get(sid))
-        .filter((grp) => selectedSubject === "all" || grp.subjectId === selectedSubject);
+    const cleanExp = (raw.explanation || raw.exp || raw.e || "").trim();
+    if (cleanExp) {
+        const expBlock = document.createElement("div");
+        expBlock.className = "explanation-block is-visible";
+        const expLbl = document.createElement("span");
+        expLbl.className = "explanation-label";
+        expLbl.textContent = "Explanation";
+        const expBody = document.createElement("div");
+        expBody.className = "explanation-body";
+        renderFormattedExplanation(expBody, cleanExp);
+        expBlock.appendChild(expLbl);
+        expBlock.appendChild(expBody);
+        card.appendChild(expBlock);
+    }
 
-    if (!visibleGroups.length) {
-        emptyEl.textContent = subjectOrder.length > 0
-            ? "No mistakes in the selected subject."
-            : "No mistakes recorded across subjects.";
+    return card;
+}
+
+function renderMistakes() {
+    const gridScreen = document.getElementById("mistakes-grid-screen");
+    const detailScreen = document.getElementById("mistakes-detail-screen");
+    const emptyState = document.getElementById("mistakes-empty-state");
+    const loadingNote = document.getElementById("mistakes-loading-note");
+    const gridEl = document.getElementById("mistakes-subjects-grid");
+    const summarySub = document.getElementById("mistakes-summary-sub");
+    if (!gridScreen || !detailScreen || !emptyState || !gridEl) return;
+
+    const { bySubject, subjectOrder } = collectMistakesBySubject();
+
+    gridScreen.style.display = "none";
+    detailScreen.style.display = "none";
+    emptyState.style.display = "none";
+    if (loadingNote) loadingNote.style.display = "none";
+
+    const hasAnyWrongInStore = Object.values(appState.store.answered || {}).includes("wrong");
+    if (!hasAnyWrongInStore) {
+        appState.mistakesSubject = null;
+        emptyState.style.display = "flex";
         return;
     }
-    emptyEl.textContent = "";
 
-    visibleGroups.forEach((grp) => {
-        const groupSec = document.createElement("section");
-        groupSec.className = "mistakes-group";
+    if (!appState.modulesPreloaded && subjectOrder.length === 0) {
+        if (loadingNote) {
+            loadingNote.textContent = "Loading mistakes...";
+            loadingNote.style.display = "block";
+        }
+        return;
+    }
 
-        const header = document.createElement("div");
-        header.className = "mistakes-group-header";
+    if (subjectOrder.length === 0) {
+        appState.mistakesSubject = null;
+        emptyState.style.display = "flex";
+        return;
+    }
 
-        const left = document.createElement("div");
-        const title = document.createElement("h2");
-        title.className = "mistakes-group-title";
-        title.textContent = grp.title;
-        const meta = document.createElement("div");
-        meta.className = "mistakes-group-meta tabular fig-wrong";
-        meta.textContent = `${grp.items.length} wrong ${grp.items.length === 1 ? "question" : "questions"}`;
-        left.appendChild(title);
-        left.appendChild(meta);
+    if (appState.mistakesSubject && !bySubject.has(appState.mistakesSubject)) {
+        appState.mistakesSubject = null;
+        appState.mistakesCategory = "all";
+    }
 
-        const practiceBtn = document.createElement("button");
-        practiceBtn.type = "button";
-        practiceBtn.className = "flat-btn is-primary";
-        practiceBtn.textContent = "Practice these mistakes";
-        practiceBtn.addEventListener("click", () => practiceSubjectMistakes(grp));
+    if (!appState.mistakesSubject) {
+        gridScreen.style.display = "block";
+        const totalWrong = subjectOrder.reduce((sum, sid) => sum + bySubject.get(sid).items.length, 0);
+        if (summarySub) {
+            summarySub.textContent = `${totalWrong} wrong ${totalWrong === 1 ? "question" : "questions"} across ${subjectOrder.length} ${subjectOrder.length === 1 ? "subject" : "subjects"}`;
+        }
 
-        header.appendChild(left);
-        header.appendChild(practiceBtn);
-        groupSec.appendChild(header);
-
-        const stack = document.createElement("div");
-        stack.className = "mistakes-cards-stack";
-
-        grp.items.forEach(({ qid, mod, raw }) => {
+        gridEl.innerHTML = "";
+        subjectOrder.forEach((sid) => {
+            const grp = bySubject.get(sid);
             const card = document.createElement("article");
-            card.className = "question-card mistake-q-card";
+            card.className = "module-card";
 
-            const metaRow = document.createElement("div");
-            metaRow.className = "question-meta-row";
-            const chapSpan = document.createElement("span");
-            chapSpan.textContent = raw._chapter || "";
-            const examBadge = document.createElement("span");
-            examBadge.className = "mistake-exam-badge";
-            examBadge.textContent = getShortModuleLabel(mod);
-            metaRow.appendChild(chapSpan);
-            metaRow.appendChild(examBadge);
-            card.appendChild(metaRow);
+            const coverBtn = document.createElement("button");
+            coverBtn.type = "button";
+            coverBtn.className = "module-card-cover-btn";
+            coverBtn.setAttribute("aria-label", `Review ${grp.title} mistakes`);
+            coverBtn.addEventListener("click", () => openMistakeSubject(grp.subjectId, "all"));
 
-            const stem = document.createElement("h3");
-            stem.className = "question-stem";
-            stem.setAttribute("dir", hasArabic(raw.q) ? "rtl" : "ltr");
-            stem.textContent = raw.q || "";
-            card.appendChild(stem);
-
-            const imgSrc = resolveMediaPath(raw.img);
-            if (imgSrc) {
+            const bannerSrc = SUBJECT_BANNERS[grp.subjectId] || SUBJECT_BANNERS[grp.title] || "";
+            if (bannerSrc) {
                 const media = document.createElement("div");
-                media.className = "question-media";
+                media.className = "module-card-media";
                 const img = document.createElement("img");
-                img.src = imgSrc;
-                img.alt = "Question figure";
+                img.className = "module-card-img";
+                img.src = bannerSrc;
+                img.alt = `${grp.title} module cover`;
                 img.loading = "lazy";
-                img.tabIndex = 0;
-                img.setAttribute("role", "button");
-                img.setAttribute("aria-label", "Zoom question image");
-                img.addEventListener("click", () => openImageZoom(img.src));
-                img.addEventListener("keydown", (e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        openImageZoom(img.src);
-                    }
-                });
-                const hint = document.createElement("span");
-                hint.className = "q-media-hint";
-                hint.textContent = "Tap image to zoom";
+                img.decoding = "async";
+                img.width = 1280;
+                img.height = 720;
                 media.appendChild(img);
-                media.appendChild(hint);
-                card.appendChild(media);
+                coverBtn.appendChild(media);
             }
+            card.appendChild(coverBtn);
 
-            const opts = Array.isArray(raw.o) ? raw.o : [];
-            const correctIdx = getQuestionCorrectIndex(raw);
-            const wrongIdx = resolveWrongChoiceIndex(raw, qid);
+            const body = document.createElement("div");
+            body.className = "module-card-body";
 
-            const optsList = document.createElement("ul");
-            optsList.className = "options-list";
+            const titleBtn = document.createElement("button");
+            titleBtn.type = "button";
+            titleBtn.className = "module-card-title-btn";
+            titleBtn.addEventListener("click", () => openMistakeSubject(grp.subjectId, "all"));
 
-            opts.forEach((optText, idx) => {
-                const li = document.createElement("li");
-                li.className = "option-row";
+            const titleEl = document.createElement("h2");
+            titleEl.className = "module-card-title";
+            titleEl.textContent = grp.title;
+            titleBtn.appendChild(titleEl);
 
-                const optDiv = document.createElement("div");
-                optDiv.className = "option-btn is-static";
-                optDiv.setAttribute("dir", hasArabic(optText) ? "rtl" : "ltr");
+            const meta = document.createElement("div");
+            meta.className = "module-card-meta tabular fig-wrong";
+            meta.textContent = `${grp.items.length} wrong ${grp.items.length === 1 ? "question" : "questions"}`;
 
-                const letter = document.createElement("span");
-                letter.className = "option-letter";
-                letter.textContent = OPTION_LETTERS[idx] || String(idx + 1);
+            const chipsRow = document.createElement("div");
+            chipsRow.className = "module-chips-row mistakes-chips-row";
 
-                const textSpan = document.createElement("span");
-                textSpan.className = "option-text";
-                textSpan.textContent = optText;
-
-                const fb = document.createElement("span");
-                fb.className = "option-feedback";
-                if (idx === correctIdx) {
-                    optDiv.classList.add("is-correct");
-                    fb.innerHTML = `<svg class="q-icon" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"></path></svg><span class="option-feedback-label">Correct</span>`;
-                } else if (idx === wrongIdx) {
-                    optDiv.classList.add("is-wrong");
-                    fb.innerHTML = `<svg class="q-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"></path></svg><span class="option-feedback-label">Your answer</span>`;
-                }
-
-                optDiv.appendChild(letter);
-                optDiv.appendChild(textSpan);
-                optDiv.appendChild(fb);
-                li.appendChild(optDiv);
-                optsList.appendChild(li);
+            MISTAKE_CATEGORY_ORDER.forEach((cat) => {
+                const catItems = grp.byCat[cat] || [];
+                if (!catItems.length) return;
+                const label = CATEGORY_LABELS[cat] || cat;
+                const chipBtn = document.createElement("button");
+                chipBtn.type = "button";
+                chipBtn.className = "module-chip mistakes-cat-chip tabular";
+                chipBtn.textContent = `${label} · ${catItems.length}`;
+                chipBtn.setAttribute("aria-label", `${grp.title} ${label}: ${catItems.length} mistakes`);
+                chipBtn.addEventListener("click", () => openMistakeSubject(grp.subjectId, cat));
+                chipsRow.appendChild(chipBtn);
             });
-            card.appendChild(optsList);
 
-            const cleanExp = (raw.explanation || raw.exp || raw.e || "").trim();
-            if (cleanExp) {
-                const expBlock = document.createElement("div");
-                expBlock.className = "explanation-block is-visible";
-                const expLbl = document.createElement("span");
-                expLbl.className = "explanation-label";
-                expLbl.textContent = "Explanation";
-                const expBody = document.createElement("div");
-                expBody.className = "explanation-body";
-                renderFormattedExplanation(expBody, cleanExp);
-                expBlock.appendChild(expLbl);
-                expBlock.appendChild(expBody);
-                card.appendChild(expBlock);
-            }
-
-            stack.appendChild(card);
+            body.appendChild(titleBtn);
+            body.appendChild(meta);
+            body.appendChild(chipsRow);
+            card.appendChild(body);
+            gridEl.appendChild(card);
         });
+        return;
+    }
 
-        groupSec.appendChild(stack);
-        listEl.appendChild(groupSec);
-    });
+    // Subject detail view
+    detailScreen.style.display = "block";
+    const grp = bySubject.get(appState.mistakesSubject);
+    const activeCat = appState.mistakesCategory || "all";
+
+    const titleEl = document.getElementById("mistakes-detail-title");
+    const metaEl = document.getElementById("mistakes-detail-meta");
+    const practiceBtn = document.getElementById("mistakes-practice-btn");
+    const tabsEl = document.getElementById("mistakes-cat-tabs");
+    const detailListEl = document.getElementById("mistakes-detail-list");
+    const detailEmptyEl = document.getElementById("mistakes-detail-empty");
+
+    if (titleEl) titleEl.textContent = grp.title;
+
+    if (tabsEl) {
+        tabsEl.querySelectorAll("[data-mcat]").forEach((btn) => {
+            const cat = btn.dataset.mcat;
+            const count = cat === "all" ? grp.items.length : (grp.byCat[cat] || []).length;
+            const baseLabel = cat === "all" ? "All" : (CATEGORY_LABELS[cat] || cat);
+            btn.textContent = `${baseLabel} (${count})`;
+            btn.classList.toggle("is-active", cat === activeCat);
+        });
+    }
+
+    const visibleItems = activeCat === "all" ? grp.items : (grp.byCat[activeCat] || []);
+    if (metaEl) {
+        const catSuffix = activeCat === "all" ? "" : ` in ${CATEGORY_LABELS[activeCat] || activeCat}`;
+        metaEl.textContent = `${visibleItems.length} wrong ${visibleItems.length === 1 ? "question" : "questions"}${catSuffix}`;
+    }
+
+    if (practiceBtn) {
+        practiceBtn.disabled = visibleItems.length === 0;
+        practiceBtn.onclick = () => {
+            const suffix = activeCat === "all" ? "" : ` (${CATEGORY_LABELS[activeCat] || activeCat})`;
+            practiceSubjectMistakes({
+                ...grp,
+                title: `${grp.title}${suffix}`,
+                items: visibleItems
+            });
+        };
+    }
+
+    if (detailListEl) {
+        detailListEl.innerHTML = "";
+        visibleItems.forEach((item) => {
+            detailListEl.appendChild(buildMistakeQuestionCard(item));
+        });
+    }
+
+    if (detailEmptyEl) {
+        if (visibleItems.length === 0) {
+            detailEmptyEl.textContent = `No mistakes in ${CATEGORY_LABELS[activeCat] || activeCat} for ${grp.title}.`;
+            detailEmptyEl.style.display = "block";
+        } else {
+            detailEmptyEl.textContent = "";
+            detailEmptyEl.style.display = "none";
+        }
+    }
 }
 
 function renderStats() {
@@ -3583,8 +3715,27 @@ function bindEvents() {
     });
     document.getElementById("fav-search-input").addEventListener("input", renderFavorites);
     document.getElementById("fav-subject-filter").addEventListener("change", renderFavorites);
-    const mistakesFilter = document.getElementById("mistakes-subject-filter");
-    if (mistakesFilter) mistakesFilter.addEventListener("change", renderMistakes);
+    const mistakesBackBtn = document.getElementById("mistakes-back-btn");
+    if (mistakesBackBtn) {
+        mistakesBackBtn.addEventListener("click", () => {
+            appState.mistakesSubject = null;
+            appState.mistakesCategory = "all";
+            renderMistakes();
+        });
+    }
+    const mistakesCatTabs = document.getElementById("mistakes-cat-tabs");
+    if (mistakesCatTabs) {
+        mistakesCatTabs.addEventListener("click", (e) => {
+            const btn = e.target.closest("[data-mcat]");
+            if (!btn) return;
+            appState.mistakesCategory = btn.dataset.mcat || "all";
+            renderMistakes();
+        });
+    }
+    const mistakesEmptyHomeBtn = document.getElementById("mistakes-empty-home-btn");
+    if (mistakesEmptyHomeBtn) {
+        mistakesEmptyHomeBtn.addEventListener("click", () => navigateTo("home"));
+    }
 
     // Live sync from Uploader
     try {

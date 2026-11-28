@@ -495,17 +495,50 @@
 
         <!-- SCREEN 5C: MISTAKES BY SUBJECT -->
         <section id="view-mistakes" class="view">
-            <div class="home-controls">
-                <h1 class="setup-title" style="margin: 0;">Mistakes</h1>
-                <div class="mistakes-toolbar">
-                    <label class="sr-only" for="mistakes-subject-filter">Filter mistakes by subject</label>
-                    <select id="mistakes-subject-filter" class="flat-select mistakes-filter-select" aria-label="Filter mistakes by subject">
-                        <option value="all">All subjects</option>
-                    </select>
+            <div id="mistakes-grid-screen">
+                <div class="home-title-row mistakes-home-row">
+                    <div>
+                        <h1 class="home-page-title">Mistakes</h1>
+                        <p class="home-page-sub" id="mistakes-summary-sub"></p>
+                    </div>
                 </div>
+                <div class="subjects-grid" id="mistakes-subjects-grid"></div>
             </div>
-            <div class="mistakes-groups" id="mistakes-list"></div>
-            <p class="status-note" id="mistakes-empty"></p>
+
+            <div id="mistakes-detail-screen" class="mistakes-detail" style="display: none;">
+                <div class="mistakes-detail-top">
+                    <div class="mistakes-detail-header">
+                        <div>
+                            <button type="button" class="text-link mistakes-back-btn" id="mistakes-back-btn">
+                                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg>
+                                <span>All subjects</span>
+                            </button>
+                            <h1 class="setup-title" id="mistakes-detail-title">Subject</h1>
+                            <div class="mistakes-group-meta tabular fig-wrong" id="mistakes-detail-meta"></div>
+                        </div>
+                        <button type="button" class="flat-btn is-primary" id="mistakes-practice-btn">Practice these mistakes</button>
+                    </div>
+                    <div class="filter-tabs mistakes-cat-tabs" id="mistakes-cat-tabs" role="tablist" aria-label="Filter mistakes by exam type">
+                        <button type="button" class="filter-chip is-active" data-mcat="all">All</button>
+                        <button type="button" class="filter-chip" data-mcat="rounds">Rounds</button>
+                        <button type="button" class="filter-chip" data-mcat="ends">Ends</button>
+                        <button type="button" class="filter-chip" data-mcat="finals">Finals</button>
+                    </div>
+                </div>
+                <div class="mistakes-cards-stack" id="mistakes-detail-list"></div>
+                <p class="status-note" id="mistakes-detail-empty" style="display: none;"></p>
+            </div>
+
+            <div id="mistakes-empty-state" class="mistakes-empty-card" style="display: none;">
+                <div class="mistakes-empty-icon" aria-hidden="true">
+                    <svg class="q-icon" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4"></path><circle cx="12" cy="12" r="9"></circle></svg>
+                </div>
+                <h2 class="mistakes-empty-title">No mistakes yet</h2>
+                <p class="mistakes-empty-sub">You do not have any wrong answers right now. Questions you miss in practice or exams will appear here so you can review and master them.</p>
+                <button type="button" class="flat-btn is-primary" id="mistakes-empty-home-btn">Back to Subjects</button>
+            </div>
+
+            <p class="status-note" id="mistakes-loading-note" style="display: none;"></p>
         </section>
 
         <!-- SCREEN 5D: PERSONAL STATS -->
