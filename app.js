@@ -60,16 +60,12 @@ const appState = {
 
 function recordQuestionAnswerInStore(qid, modKey, isCorrect, chosenIdx, chosenText) {
     const s = appState.store;
-    const prev = s.answered[qid];
     s.answered[qid] = isCorrect ? "correct" : "wrong";
     if (!s.wrongAnswers || typeof s.wrongAnswers !== "object") {
         s.wrongAnswers = {};
     }
     if (isCorrect) {
         delete s.wrongAnswers[qid];
-        if (prev === "wrong") {
-            s.mistakesFixed = (Number(s.mistakesFixed) || 0) + 1;
-        }
     } else {
         s.wrongAnswers[qid] = {
             chosenIndex: chosenIdx,
@@ -124,12 +120,6 @@ const cloud = createCloudBridge({
         }
         if (remote.lastStudy && (!s.lastStudy || (remote.lastStudy.updatedAt || 0) > (s.lastStudy.updatedAt || 0))) {
             s.lastStudy = remote.lastStudy;
-        }
-        if (typeof remote.mistakesFixed === "number" && remote.mistakesFixed > (Number(s.mistakesFixed) || 0)) {
-            s.mistakesFixed = remote.mistakesFixed;
-        }
-        if (remote.milestones && typeof remote.milestones === "object") {
-            s.milestones = Object.assign({}, remote.milestones, s.milestones || {});
         }
         appState.storeVersion++;
         cloud.scheduleSync(s);
@@ -3003,49 +2993,6 @@ function renderMistakes() {
     }
 }
 
-const MILESTONE_DEFS = [
-    {
-        id: "solved_100",
-        title: "100 solved",
-        icon: `<circle cx="12" cy="12" r="9"></circle><path d="M9 12l2 2 4-4"></path>`
-    },
-    {
-        id: "solved_500",
-        title: "500 solved",
-        icon: `<circle cx="12" cy="9" r="6"></circle><path d="M8.5 14l-1.5 7 5-3 5 3-1.5-7"></path>`
-    },
-    {
-        id: "solved_1000",
-        title: "1,000 solved",
-        icon: `<path d="M3 18h18l-2-10-4.5 4-2.5-6-2.5 6L5 8l-2 10z"></path>`
-    },
-    {
-        id: "streak_7",
-        title: "7-day streak",
-        icon: `<path d="M12 3c2 3 5 5 5 9a5 5 0 1 1-10 0c0-2 1-4 2-5 0 2 1.5 3 2.5 3-.5-2.5.5-5 .5-7z"></path>`
-    },
-    {
-        id: "acc_80_100",
-        title: "80% acc (100+ Qs)",
-        icon: `<circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><path d="M12 3v3M12 18v3M3 12h3M18 12h3"></path>`
-    },
-    {
-        id: "fixed_25",
-        title: "25 mistakes fixed",
-        icon: `<path d="M12 3l7 4v5c0 4.5-3 8-7 9-4-1-7-4.5-7-9V7l7-4z"></path><path d="M9 12l2 2 4-4"></path>`
-    },
-    {
-        id: "time_3h",
-        title: "3 hours studied",
-        icon: `<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>`
-    },
-    {
-        id: "day_100",
-        title: "100 Qs in a day",
-        icon: `<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path>`
-    }
-];
-
 const parsedModuleLessonsCache = new WeakMap();
 const statsSnapshotCache = { sig: "", data: null };
 
@@ -3146,39 +3093,6 @@ function computeBestStreakAndMaxDay(dateCountsMap) {
     return { bestStreak, maxDailySolved };
 }
 
-function evaluateAndPersistMilestones(metrics) {
-    const s = appState.store;
-    if (!s.milestones || typeof s.milestones !== "object") {
-        s.milestones = {};
-    }
-    const todayKey = getLocalDateKey();
-    const checks = {
-        solved_100: metrics.allTimeSolved >= 100,
-        solved_500: metrics.allTimeSolved >= 500,
-        solved_1000: metrics.allTimeSolved >= 1000,
-        streak_7: metrics.bestStreak >= 7,
-        acc_80_100: metrics.allTimeSolved >= 100 && metrics.allTimeAcc !== null && metrics.allTimeAcc >= 80,
-        fixed_25: metrics.mistakesFixed >= 25,
-        time_3h: metrics.allTimeSeconds >= 3 * 3600,
-        day_100: metrics.maxDailySolved >= 100
-    };
-
-    let changed = false;
-    for (const def of MILESTONE_DEFS) {
-        if (checks[def.id] && !s.milestones[def.id]) {
-            s.milestones[def.id] = todayKey;
-            changed = true;
-        }
-    }
-    if (changed) {
-        cloud.scheduleSync(s);
-    }
-    return MILESTONE_DEFS.map((def) => ({
-        ...def,
-        unlockedDate: s.milestones[def.id] || null
-    }));
-}
-
 function computeStatsSnapshot(range) {
     const s = appState.store;
     const todayKey = getLocalDateKey();
@@ -3200,8 +3114,6 @@ function computeStatsSnapshot(range) {
         Number(dailyLog[todayKey]) || 0,
         Number(s.totalSeconds) || 0,
         Number(s.dailyGoal) || 30,
-        Number(s.mistakesFixed) || 0,
-        Object.keys(s.milestones || {}).length,
         modulesLoadedCount
     ].join("|");
 
@@ -3449,15 +3361,6 @@ function computeStatsSnapshot(range) {
     });
     const weakLessons = weakLessonsPool.slice(0, 5);
 
-    const milestones = evaluateAndPersistMilestones({
-        allTimeSolved,
-        allTimeAcc,
-        bestStreak: Math.max(currentStreak, bestStreak),
-        mistakesFixed: Number(s.mistakesFixed) || 0,
-        allTimeSeconds,
-        maxDailySolved
-    });
-
     const data = {
         range,
         kpi,
@@ -3468,8 +3371,7 @@ function computeStatsSnapshot(range) {
         chartDays,
         startedSubjects,
         unstartedSubjects,
-        weakLessons,
-        milestones
+        weakLessons
     };
 
     statsSnapshotCache.sig = sig;
@@ -3800,33 +3702,6 @@ function renderStatsWeakLessons(snap) {
     });
 }
 
-function renderStatsMilestones(snap) {
-    const listEl = document.getElementById("stats-milestones-list");
-    const countEl = document.getElementById("stats-milestones-count");
-    if (!listEl) return;
-
-    const unlockedCount = snap.milestones.filter((m) => Boolean(m.unlockedDate)).length;
-    if (countEl) {
-        countEl.textContent = `${unlockedCount} / ${snap.milestones.length} unlocked`;
-    }
-
-    listEl.innerHTML = snap.milestones.map((m) => {
-        const unlocked = Boolean(m.unlockedDate);
-        const dateTxt = unlocked ? `Unlocked ${formatShortDateLabel(m.unlockedDate)}` : "Locked";
-        return `
-            <div class="stats-milestone-card ${unlocked ? "is-unlocked" : ""}">
-                <div class="stats-milestone-icon" aria-hidden="true">
-                    <svg class="q-icon" viewBox="0 0 24 24">${m.icon}</svg>
-                </div>
-                <div class="stats-milestone-body">
-                    <div class="stats-milestone-title">${escapeHtml(m.title)}</div>
-                    <div class="stats-milestone-date tabular">${escapeHtml(dateTxt)}</div>
-                </div>
-            </div>
-        `;
-    }).join("");
-}
-
 function renderStats() {
     const rangeTabs = document.getElementById("stats-range-tabs");
     const periodSub = document.getElementById("stats-period-sub");
@@ -3847,7 +3722,6 @@ function renderStats() {
     renderStatsActivityChart(snap);
     renderStatsSubjectMastery(snap);
     renderStatsWeakLessons(snap);
-    renderStatsMilestones(snap);
 }
 
 /* ---------------- Tools in Question Screen ---------------- */
