@@ -62,6 +62,7 @@ const appState = {
     search: "",
     currentUid: null,
     initialDraftChecked: false,
+    initialDeepLink: null,
     pendingAuthDest: null,
     store: loadLocalStore(null),
     storeVersion: 0,
@@ -122,9 +123,37 @@ function consumePendingAuthDest() {
     return dest || null;
 }
 
+function captureInitialDeepLink() {
+    try {
+        const params = new URLSearchParams(window.location.search || "");
+        const modParam = params.get("module");
+        if (modParam) {
+            return { type: "setup", modKey: modParam };
+        }
+        const navParam = params.get("nav");
+        if (navParam && ["home", "mistakes", "favorites", "history", "stats"].includes(navParam)) {
+            return { type: "nav", navKey: navParam };
+        }
+        const rawHash = (window.location.hash || "").replace(/^#/, "");
+        if (!rawHash || rawHash === "login") return null;
+        if (rawHash.startsWith("setup=")) {
+            return { type: "setup", modKey: decodeURIComponent(rawHash.slice(6)) };
+        }
+        if (["home", "mistakes", "favorites", "history", "stats"].includes(rawHash)) {
+            return { type: "nav", navKey: rawHash };
+        }
+    } catch (_) {}
+    return null;
+}
+
 function openLoginView(errorMsg = "") {
     stopSessionTimer();
-    setView("view-login");
+    document.documentElement.setAttribute("data-auth", "out");
+    const loginView = document.getElementById("view-login");
+    if (loginView) {
+        loginView.setAttribute("aria-hidden", "false");
+        loginView.classList.add("is-active");
+    }
     const errEl = document.getElementById("login-error-msg");
     if (errEl) {
         if (errorMsg) {
@@ -180,6 +209,10 @@ async function runPendingAuthDest(dest) {
     } else if (dest.type === "mistakes_practice" && dest.subjectId) {
         appState.mistakesSubject = dest.subjectId;
         appState.mistakesCategory = dest.category || "all";
+        appState.activeNav = "mistakes";
+        document.querySelectorAll("#main-nav .text-link").forEach((btn) => {
+            btn.classList.toggle("is-active", btn.dataset.nav === "mistakes");
+        });
         setView("view-mistakes");
         renderMistakes();
         return true;
@@ -197,15 +230,23 @@ function handleAuthStateChanged(user) {
     appState.currentUid = nextUid;
 
     if (nextUid) {
+        document.documentElement.setAttribute("data-auth", "in");
+        const loginView = document.getElementById("view-login");
+        if (loginView) {
+            loginView.setAttribute("aria-hidden", "true");
+            loginView.classList.remove("is-active");
+        }
+
         if (prevUid !== nextUid) {
             appState.store = loadLocalStore(nextUid);
             appState.statsRange = loadSavedStatsRange(nextUid);
             appState.storeVersion++;
         }
         updateAuthUI();
-        renderHome();
+        if (!appState.modulesPreloaded) preloadAllModules();
 
-        const dest = consumePendingAuthDest();
+        const dest = consumePendingAuthDest() || (!appState.initialDraftChecked ? appState.initialDeepLink : null);
+        appState.initialDeepLink = null;
         if (dest) {
             appState.initialDraftChecked = true;
             runPendingAuthDest(dest);
@@ -222,37 +263,38 @@ function handleAuthStateChanged(user) {
             }
         }
 
-        const loginView = document.getElementById("view-login");
-        if (loginView && loginView.classList.contains("is-active")) {
-            navigateTo("home");
-            return;
-        }
-    } else {
-        appState.initialDraftChecked = true;
-        appState.store = loadLocalStore(null);
-        appState.statsRange = "30d";
-        appState.session = null;
-        appState.setup = null;
-        appState.results = null;
-        appState.storeVersion++;
-        stopSessionTimer();
-        updateAuthUI();
-
-        const gatedOpen = ["view-setup", "view-question", "view-results"].some((id) => {
-            const el = document.getElementById(id);
-            return el && el.classList.contains("is-active");
-        });
-        if (gatedOpen) {
-            openLoginView();
-            return;
-        }
-        renderHome();
+        navigateTo(appState.activeNav || "home");
+        return;
     }
 
-    if (appState.activeNav === "history") renderHistory();
-    if (appState.activeNav === "favorites") renderFavorites();
-    if (appState.activeNav === "mistakes") renderMistakes();
-    if (appState.activeNav === "stats") renderStats();
+    // Signed out
+    if (!cloud.bridge.ready && cloud.bridge.authResolved) {
+        document.documentElement.setAttribute("data-auth", "in");
+        updateAuthUI();
+        if (!appState.modulesPreloaded) preloadAllModules();
+        navigateTo("home");
+        return;
+    }
+
+    appState.initialDraftChecked = true;
+    appState.store = loadLocalStore(null);
+    appState.statsRange = "30d";
+    appState.session = null;
+    appState.setup = null;
+    appState.results = null;
+    appState.storeVersion++;
+    stopSessionTimer();
+
+    if (!appState.pendingAuthDest && appState.initialDeepLink) {
+        try {
+            if (!sessionStorage.getItem(PENDING_AUTH_DEST_KEY)) {
+                savePendingAuthDest(appState.initialDeepLink);
+            }
+        } catch (_) {}
+    }
+
+    updateAuthUI();
+    openLoginView();
 }
 
 const cloud = createCloudBridge({
@@ -420,7 +462,10 @@ async function handleGoogleSignIn() {
         loginErr.textContent = "";
         loginErr.style.display = "none";
     }
-    if (loginBtn) loginBtn.disabled = true;
+    if (loginBtn) {
+        loginBtn.disabled = true;
+        loginBtn.classList.add("is-loading");
+    }
     if (loginBtnLbl) loginBtnLbl.textContent = "Signing in...";
 
     try {
@@ -441,24 +486,35 @@ async function handleGoogleSignIn() {
             statusEl.textContent = msg;
         }
     } finally {
-        if (loginBtn) loginBtn.disabled = false;
+        if (loginBtn) {
+            loginBtn.disabled = false;
+            loginBtn.classList.remove("is-loading");
+        }
         if (loginBtnLbl) loginBtnLbl.textContent = "Continue with Google";
     }
 }
 
 /* ---------------- Data Helpers ---------------- */
 
+let modulesPreloadPromise = null;
+
 async function preloadAllModules() {
-    await Promise.all(
+    if (appState.modulesPreloaded) return;
+    if (modulesPreloadPromise) return modulesPreloadPromise;
+    modulesPreloadPromise = Promise.all(
         YEAR5_MODULES.map(async (mod) => {
             await cloud.loadModuleTree(mod, appState.modulesCache, appState.cloudChecked);
         })
-    );
-    appState.modulesPreloaded = true;
-    renderHome();
-    populateFavoritesSubjectFilter();
-    if (appState.activeNav === "stats") renderStats();
-    if (appState.activeNav === "mistakes") renderMistakes();
+    ).then(() => {
+        appState.modulesPreloaded = true;
+        if (isUserSignedIn()) {
+            renderHome();
+            populateFavoritesSubjectFilter();
+            if (appState.activeNav === "stats") renderStats();
+            if (appState.activeNav === "mistakes") renderMistakes();
+        }
+    });
+    return modulesPreloadPromise;
 }
 
 function getModuleStats(mod) {
@@ -4645,9 +4701,11 @@ function bindEvents() {
     });
 }
 
+appState.initialDeepLink = captureInitialDeepLink();
 bindEvents();
-renderHome();
 cloud.init().then(() => {
     updateAuthUI();
-    preloadAllModules();
+    if (isUserSignedIn() && !appState.modulesPreloaded) {
+        preloadAllModules();
+    }
 });

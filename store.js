@@ -97,6 +97,7 @@ export function createCloudBridge({ onUserChanged }) {
         if (!isFirebaseConfigured(cfg)) {
             bridge.ready = false;
             bridge.authResolved = true;
+            if (onUserChanged) onUserChanged(null);
             return false;
         }
         try {
@@ -123,6 +124,7 @@ export function createCloudBridge({ onUserChanged }) {
         } catch (err) {
             console.warn("Firebase init error:", err);
             bridge.authResolved = true;
+            if (onUserChanged) onUserChanged(null);
             return false;
         }
     }

@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="roast.css">
     <script>
         (function () {
+            document.documentElement.setAttribute("data-auth", "checking");
             try {
                 var saved = localStorage.getItem("thegreatasm_theme");
                 if (saved === "dark" || saved === "night") saved = "charcoal";
@@ -26,6 +27,35 @@
     </script>
 </head>
 <body>
+    <!-- Google Sign-In Gate Page (shown exclusively before auth) -->
+    <section id="view-login" class="login-screen" aria-label="Sign in" aria-hidden="true">
+        <header class="login-top-brand">
+            <div class="login-logo-pill">
+                <img src="solvey-logo.svg" alt="Solvey" height="34" class="login-logo-img">
+            </div>
+        </header>
+
+        <main class="login-center-wrap">
+            <div class="login-card">
+                <h1 class="login-title">Welcome to Solvey</h1>
+                <p class="login-sub">Sign in with Google to open modules, track your progress, and solve questions.</p>
+                <button type="button" class="google-signin-btn" id="login-google-btn">
+                    <span class="login-spinner" id="login-spinner" aria-hidden="true"></span>
+                    <svg class="google-g-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+                        <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+                    </svg>
+                    <span id="login-google-btn-label">Continue with Google</span>
+                </button>
+                <p class="login-error-msg" id="login-error-msg" role="alert" style="display: none;"></p>
+            </div>
+        </main>
+
+        <footer class="login-footer">Solvey · Fifth Year · Free forever</footer>
+    </section>
+
     <!-- Main Top Nav (Full Width) -->
     <header class="topbar" id="main-topbar">
         <div class="brand-wrap">
@@ -60,28 +90,6 @@
 
     <div class="desk-shell" id="app-shell">
 
-        <!-- Google Sign-In Gate Page -->
-        <section id="view-login" class="view" aria-label="Sign in">
-            <div class="login-gate-wrap">
-                <div class="login-card">
-                    <div class="login-logo-pill">
-                        <img src="solvey-logo.svg" alt="Solvey" height="32" class="login-logo-img">
-                    </div>
-                    <p class="login-arabic-msg" dir="rtl" lang="ar">سجّل الدخول بحساب Google للمتابعة وحل الأسئلة.</p>
-                    <button type="button" class="google-signin-btn" id="login-google-btn">
-                        <svg class="google-g-icon" viewBox="0 0 24 24" aria-hidden="true">
-                            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
-                            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
-                            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
-                            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
-                        </svg>
-                        <span id="login-google-btn-label">Continue with Google</span>
-                    </button>
-                    <p class="login-error-msg" id="login-error-msg" role="alert" style="display: none;"></p>
-                </div>
-            </div>
-        </section>
-
         <!-- Firebase Setup Notice (shown only if config missing) -->
         <section class="quiet-panel" id="firebase-setup-panel" style="display: none;">
             <h2>Connect Firebase project: solvey-4cc26</h2>
@@ -104,7 +112,7 @@
         </section>
 
         <!-- SCREEN 1: SUBJECTS HOME -->
-        <main id="view-home" class="view is-active">
+        <main id="view-home" class="view">
             <section class="roast-banner" aria-label="Daily notice">
                 <div class="roast-mascot-stage">
                     <div class="roast-pixel-bubble">

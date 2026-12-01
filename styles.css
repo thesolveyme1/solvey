@@ -327,28 +327,61 @@ a:hover {
     color: var(--heading);
 }
 
-/* Google Sign-In Gate Card */
-.login-gate-wrap {
-    min-height: calc(100vh - 180px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 20px 0;
+/* First-Load Auth Gate Visibility (zero FOUC) */
+html[data-auth="checking"] #main-topbar,
+html[data-auth="checking"] #app-shell,
+html[data-auth="checking"] #view-login,
+html[data-auth="out"] #main-topbar,
+html[data-auth="out"] #app-shell,
+html[data-auth="in"] #view-login {
+    display: none !important;
 }
 
-.login-card {
-    width: 100%;
-    max-width: 420px;
-    background-color: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    box-shadow: var(--shadow);
-    padding: 36px 28px;
+/* Google Sign-In Gate Full-Screen Page */
+@keyframes loginFadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes loginSpin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.login-screen {
+    min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     flex-direction: column;
     align-items: center;
-    text-align: center;
-    gap: 20px;
+    justify-content: space-between;
+    padding: 32px 20px 24px;
+    background-color: var(--bg);
+    background-image:
+        radial-gradient(ellipse 75% 48% at 50% 0%, rgba(59, 130, 246, 0.12), transparent 70%),
+        radial-gradient(var(--border) 1px, transparent 1px);
+    background-size: 100% 100%, 24px 24px;
+}
+
+[data-theme="light"] .login-screen {
+    background-image:
+        radial-gradient(ellipse 75% 48% at 50% 0%, rgba(37, 99, 235, 0.08), transparent 70%),
+        radial-gradient(var(--border) 1px, transparent 1px);
+}
+
+.login-top-brand {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-top: 4px;
 }
 
 .login-logo-pill {
@@ -365,33 +398,66 @@ a:hover {
 
 .login-logo-img {
     display: block;
-    height: 32px;
+    height: 34px;
     width: auto;
 }
 
-.login-arabic-msg {
+.login-center-wrap {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 0;
+}
+
+.login-card {
+    width: 100%;
+    max-width: 440px;
+    background-color: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: var(--shadow);
+    padding: 40px 34px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 16px;
+    animation: loginFadeIn 220ms ease-out both;
+}
+
+.login-title {
     margin: 0;
-    font-size: 16px;
-    font-weight: 500;
-    line-height: 1.7;
-    color: var(--text);
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--heading);
+    letter-spacing: -0.015em;
+}
+
+.login-sub {
+    margin: 0 0 8px;
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--muted);
+    max-width: 34ch;
 }
 
 .google-signin-btn {
     width: 100%;
-    min-height: 48px;
-    padding: 10px 18px;
-    border-radius: 10px;
+    min-height: 50px;
+    padding: 12px 20px;
+    border-radius: 12px;
     border: 1px solid #dadce0;
     background-color: #ffffff;
     color: #1f2937;
-    font-size: 15px;
+    font-size: 15.5px;
     font-weight: 600;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 12px;
-    transition: background-color 120ms ease, transform 80ms ease;
+    transition: background-color 120ms ease, box-shadow 120ms ease, transform 80ms ease;
 }
 
 .google-signin-btn:hover:not(:disabled) {
@@ -399,12 +465,36 @@ a:hover {
 }
 
 .google-signin-btn:active:not(:disabled) {
-    transform: scale(0.99);
+    transform: scale(0.985);
+}
+
+.google-signin-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
 }
 
 .google-signin-btn:disabled {
-    opacity: 0.7;
+    opacity: 0.78;
     cursor: wait;
+}
+
+.login-spinner {
+    display: none;
+    width: 18px;
+    height: 18px;
+    border: 2.5px solid #cbd5e1;
+    border-top-color: #1f2937;
+    border-radius: 50%;
+    flex-shrink: 0;
+    animation: loginSpin 700ms linear infinite;
+}
+
+.google-signin-btn.is-loading .login-spinner {
+    display: inline-block;
+}
+
+.google-signin-btn.is-loading .google-g-icon {
+    display: none;
 }
 
 .google-g-icon {
@@ -414,15 +504,22 @@ a:hover {
 }
 
 .login-error-msg {
-    margin: 0;
+    margin: 2px 0 0;
     width: 100%;
-    padding: 10px 12px;
+    padding: 10px 14px;
     border: 1px solid var(--wrong);
     border-radius: 10px;
     background-color: var(--wrong-bg);
     color: var(--wrong-text);
     font-size: 13.5px;
     line-height: 1.5;
+    text-align: center;
+}
+
+.login-footer {
+    font-size: 13px;
+    color: var(--muted);
+    text-align: center;
 }
 
 /* Containers */
@@ -3598,8 +3695,17 @@ a:hover {
         font-size: 12px;
     }
 
+    .login-screen {
+        padding: 24px 16px 20px;
+    }
+
     .login-card {
-        padding: 28px 20px;
+        padding: 30px 22px;
+        border-radius: 16px;
+    }
+
+    .login-title {
+        font-size: 22px;
     }
 
     .main-nav {
