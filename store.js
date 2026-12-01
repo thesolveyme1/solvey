@@ -2,6 +2,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import {
     getAuth,
     GoogleAuthProvider,
+    setPersistence,
+    browserLocalPersistence,
     signInWithPopup,
     signInWithRedirect,
     getRedirectResult,
@@ -12,7 +14,6 @@ import {
     getFirestore,
     doc,
     getDoc,
-    setDoc,
     addDoc,
     collection,
     serverTimestamp
@@ -20,7 +21,6 @@ import {
 
 import { getFirebaseConfig, isFirebaseConfigured } from "./firebase-config.js";
 import {
-    YEAR5_MODULES,
     loadFallbackModuleData,
     getIDBCache,
     setIDBCache,
@@ -28,6 +28,7 @@ import {
 } from "./data-catalog.js";
 
 const STORAGE_KEY = "solvey_desk_state_v1";
+const LEGACY_MIGRATED_KEY = "solvey_legacy_migrated_v1";
 
 export function defaultUserData() {
     return {
@@ -48,9 +49,24 @@ export function defaultUserData() {
     };
 }
 
-export function loadLocalStore() {
+export function getUserStorageKey(uid) {
+    return uid ? `${STORAGE_KEY}_${uid}` : null;
+}
+
+export function loadLocalStore(uid = null) {
+    if (!uid) return defaultUserData();
     try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const userKey = getUserStorageKey(uid);
+        let raw = localStorage.getItem(userKey);
+        if (!raw) {
+            const legacy = localStorage.getItem(STORAGE_KEY);
+            const alreadyMigrated = localStorage.getItem(LEGACY_MIGRATED_KEY);
+            if (legacy && !alreadyMigrated) {
+                localStorage.setItem(userKey, legacy);
+                localStorage.setItem(LEGACY_MIGRATED_KEY, uid);
+                raw = legacy;
+            }
+        }
         if (raw) {
             const parsed = JSON.parse(raw);
             return Object.assign(defaultUserData(), parsed || {});
@@ -59,19 +75,20 @@ export function loadLocalStore() {
     return defaultUserData();
 }
 
-export function saveLocalStore(data) {
+export function saveLocalStore(data, uid = null) {
+    if (!uid) return;
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        localStorage.setItem(getUserStorageKey(uid), JSON.stringify(data));
     } catch (_) {}
 }
 
-export function createCloudBridge({ onUserChanged, onDataMerged }) {
+export function createCloudBridge({ onUserChanged }) {
     const bridge = {
         ready: false,
+        authResolved: false,
         auth: null,
         db: null,
         user: null,
-        syncTimer: null,
         cloudMetadata: null
     };
 
@@ -79,6 +96,7 @@ export function createCloudBridge({ onUserChanged, onDataMerged }) {
         const cfg = getFirebaseConfig();
         if (!isFirebaseConfigured(cfg)) {
             bridge.ready = false;
+            bridge.authResolved = true;
             return false;
         }
         try {
@@ -88,42 +106,37 @@ export function createCloudBridge({ onUserChanged, onDataMerged }) {
             bridge.ready = true;
 
             try {
+                await setPersistence(bridge.auth, browserLocalPersistence);
+            } catch (_) {}
+
+            try {
                 await getRedirectResult(bridge.auth);
             } catch (_) {}
 
-            onAuthStateChanged(bridge.auth, async (user) => {
+            onAuthStateChanged(bridge.auth, (user) => {
                 bridge.user = user || null;
+                bridge.authResolved = true;
                 if (onUserChanged) onUserChanged(bridge.user);
-                if (user) {
-                    await pullUserData(user);
-                }
             });
-
-            // Fetch lightweight metadata doc once if available
-            try {
-                const metaSnap = await getDoc(doc(bridge.db, "content", "metadata"));
-                if (metaSnap.exists()) {
-                    bridge.cloudMetadata = metaSnap.data() || {};
-                }
-            } catch (_) {}
 
             return true;
         } catch (err) {
             console.warn("Firebase init error:", err);
+            bridge.authResolved = true;
             return false;
         }
     }
 
     async function signInGoogle() {
-        if (!bridge.ready || !bridge.auth) throw new Error("Firebase is not configured");
+        if (!bridge.ready || !bridge.auth) throw new Error("Google sign-in is not configured yet.");
         const provider = new GoogleAuthProvider();
         provider.setCustomParameters({ prompt: "select_account" });
         try {
-            await signInWithPopup(bridge.auth, provider);
+            return await signInWithPopup(bridge.auth, provider);
         } catch (err) {
             if (err && (err.code === "auth/popup-blocked" || err.code === "auth/operation-not-supported-in-this-environment")) {
                 await signInWithRedirect(bridge.auth, provider);
-                return;
+                return null;
             }
             throw err;
         }
@@ -133,55 +146,9 @@ export function createCloudBridge({ onUserChanged, onDataMerged }) {
         if (bridge.auth) await signOut(bridge.auth);
     }
 
-    async function pullUserData(user) {
-        if (!bridge.db || !user) return null;
-        try {
-            const snap = await getDoc(doc(bridge.db, "users", user.uid));
-            if (snap.exists() && onDataMerged) {
-                onDataMerged(snap.data() || {});
-            }
-        } catch (err) {
-            console.warn("Remote user fetch error:", err);
-        }
-        return null;
-    }
-
     function scheduleSync(storeData) {
-        saveLocalStore(storeData);
-        if (!bridge.ready || !bridge.db || !bridge.user) return;
-        clearTimeout(bridge.syncTimer);
-        bridge.syncTimer = setTimeout(async () => {
-            try {
-                // Trim history/pending to keep user document compact
-                const compactHistory = (storeData.history || []).slice(0, 30);
-                const compactPending = (storeData.pendingSessions || []).slice(0, 8);
-                await setDoc(
-                    doc(bridge.db, "users", bridge.user.uid),
-                    {
-                        email: bridge.user.email || "",
-                        displayName: bridge.user.displayName || "",
-                        answered: storeData.answered || {},
-                        wrongAnswers: storeData.wrongAnswers || {},
-                        wrongCounts: storeData.wrongCounts || {},
-                        attemptCounts: storeData.attemptCounts || {},
-                        bookmarked: storeData.bookmarked || {},
-                        notes: storeData.notes || {},
-                        presets: storeData.presets || [],
-                        pendingSessions: compactPending,
-                        history: compactHistory,
-                        totalSeconds: storeData.totalSeconds || 0,
-                        dailyGoal: storeData.dailyGoal || 30,
-                        dailyLog: storeData.dailyLog || {},
-                        examDate: storeData.examDate || "",
-                        lastStudy: storeData.lastStudy || null,
-                        updatedAt: serverTimestamp()
-                    },
-                    { merge: true }
-                );
-            } catch (err) {
-                console.warn("User sync error:", err);
-            }
-        }, 900);
+        if (!bridge.user || !bridge.user.uid) return;
+        saveLocalStore(storeData, bridge.user.uid);
     }
 
     async function submitQuestionReport(payload) {

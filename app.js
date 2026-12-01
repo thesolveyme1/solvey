@@ -18,10 +18,28 @@ import {
 const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 const ACTIVE_SESSION_STORAGE_KEY = "solvey_active_session_v1";
 const STATS_RANGE_STORAGE_KEY = "solvey_stats_range_v1";
+const PENDING_AUTH_DEST_KEY = "solvey_pending_auth_dest_v1";
 
-function loadSavedStatsRange() {
+function getCurrentUid() {
+    return cloud && cloud.bridge && cloud.bridge.user ? cloud.bridge.user.uid : null;
+}
+
+function isUserSignedIn() {
+    return Boolean(cloud && cloud.bridge && cloud.bridge.ready && cloud.bridge.user);
+}
+
+function loadSavedStatsRange(uid = getCurrentUid()) {
+    if (!uid) return "30d";
     try {
-        const v = localStorage.getItem(STATS_RANGE_STORAGE_KEY);
+        const scopedKey = `${STATS_RANGE_STORAGE_KEY}_${uid}`;
+        let v = localStorage.getItem(scopedKey);
+        if (!v) {
+            const legacy = localStorage.getItem(STATS_RANGE_STORAGE_KEY);
+            if (legacy === "7d" || legacy === "30d" || legacy === "all") {
+                localStorage.setItem(scopedKey, legacy);
+                v = legacy;
+            }
+        }
         if (v === "7d" || v === "30d" || v === "all") return v;
     } catch (_) {}
     return "30d";
@@ -42,9 +60,12 @@ const appState = {
     activeNav: "home",
     category: "all",
     search: "",
-    store: loadLocalStore(),
+    currentUid: null,
+    initialDraftChecked: false,
+    pendingAuthDest: null,
+    store: loadLocalStore(null),
     storeVersion: 0,
-    statsRange: loadSavedStatsRange(),
+    statsRange: "30d",
     modulesCache: {},    // { modKey: rawTree }
     cloudChecked: {},    // { modKey: true }
     setup: null,         // { mod, lessons: [{ key, label }], selectedLessons: Set, search, settings }
@@ -59,6 +80,7 @@ const appState = {
 };
 
 function recordQuestionAnswerInStore(qid, modKey, isCorrect, chosenIdx, chosenText) {
+    if (!isUserSignedIn()) return;
     const s = appState.store;
     s.answered[qid] = isCorrect ? "correct" : "wrong";
     if (!s.wrongAnswers || typeof s.wrongAnswers !== "object") {
@@ -79,56 +101,162 @@ function recordQuestionAnswerInStore(qid, modKey, isCorrect, chosenIdx, chosenTe
     appState.storeVersion++;
 }
 
-const cloud = createCloudBridge({
-    onUserChanged: () => updateAuthUI(),
-    onDataMerged: (remote) => {
-        const s = appState.store;
-        if (remote.answered) s.answered = Object.assign({}, remote.answered, s.answered);
-        if (remote.wrongAnswers) {
-            s.wrongAnswers = Object.assign({}, remote.wrongAnswers, s.wrongAnswers || {});
-            for (const qid of Object.keys(s.wrongAnswers)) {
-                if (s.answered && s.answered[qid] === "correct") {
-                    delete s.wrongAnswers[qid];
+function savePendingAuthDest(dest) {
+    appState.pendingAuthDest = dest || null;
+    try {
+        if (!dest) sessionStorage.removeItem(PENDING_AUTH_DEST_KEY);
+        else sessionStorage.setItem(PENDING_AUTH_DEST_KEY, JSON.stringify(dest));
+    } catch (_) {}
+}
+
+function consumePendingAuthDest() {
+    let dest = appState.pendingAuthDest;
+    appState.pendingAuthDest = null;
+    try {
+        if (!dest) {
+            const raw = sessionStorage.getItem(PENDING_AUTH_DEST_KEY);
+            if (raw) dest = JSON.parse(raw);
+        }
+        sessionStorage.removeItem(PENDING_AUTH_DEST_KEY);
+    } catch (_) {}
+    return dest || null;
+}
+
+function openLoginView(errorMsg = "") {
+    stopSessionTimer();
+    setView("view-login");
+    const errEl = document.getElementById("login-error-msg");
+    if (errEl) {
+        if (errorMsg) {
+            errEl.textContent = errorMsg;
+            errEl.style.display = "block";
+        } else {
+            errEl.textContent = "";
+            errEl.style.display = "none";
+        }
+    }
+    window.scrollTo({ top: 0, behavior: "auto" });
+}
+
+function requireAuthFor(dest) {
+    if (isUserSignedIn()) return true;
+    savePendingAuthDest(dest || { type: "home" });
+    openLoginView();
+    return false;
+}
+
+async function runPendingAuthDest(dest) {
+    if (!dest || !isUserSignedIn()) return false;
+    if (dest.type === "setup" && dest.modKey) {
+        const mod = YEAR5_MODULES.find((m) => m.key === dest.modKey);
+        if (mod) {
+            await openSessionSetup(mod, dest.presetOverride || null);
+            return true;
+        }
+    } else if (dest.type === "weak_lessons") {
+        if (dest.modKey && dest.lessonId) {
+            const mod = YEAR5_MODULES.find((m) => m.key === dest.modKey);
+            if (mod) {
+                await cloud.loadModuleTree(mod, appState.modulesCache, appState.cloudChecked);
+                const lesson = getModuleLessonStats(mod).find((l) => l.lessonId === dest.lessonId);
+                if (lesson) {
+                    startWeakLessonsSession(lesson);
+                    return true;
                 }
             }
         }
-        if (remote.wrongCounts) s.wrongCounts = Object.assign({}, remote.wrongCounts, s.wrongCounts);
-        if (remote.attemptCounts) s.attemptCounts = Object.assign({}, remote.attemptCounts, s.attemptCounts);
-        if (remote.bookmarked) s.bookmarked = Object.assign({}, remote.bookmarked, s.bookmarked);
-        if (remote.notes) s.notes = Object.assign({}, remote.notes, s.notes);
-        if (Array.isArray(remote.presets) && s.presets.length === 0) s.presets = remote.presets;
-        if (Array.isArray(remote.history) && remote.history.length > (s.history || []).length) {
-            s.history = remote.history;
+        startWeakLessonsSession();
+        return true;
+    } else if (dest.type === "resume_pending" && dest.pendingId) {
+        resumePendingSession(dest.pendingId);
+        return true;
+    } else if (dest.type === "resume_draft") {
+        const draft = loadActiveSessionDraft();
+        if (draft) {
+            appState.session = draft;
+            openQuestionScreen();
+            return true;
         }
-        if (Array.isArray(remote.pendingSessions) && s.pendingSessions.length === 0) {
-            s.pendingSessions = remote.pendingSessions;
+    } else if (dest.type === "mistakes_practice" && dest.subjectId) {
+        appState.mistakesSubject = dest.subjectId;
+        appState.mistakesCategory = dest.category || "all";
+        setView("view-mistakes");
+        renderMistakes();
+        return true;
+    } else if (dest.type === "nav" && dest.navKey) {
+        navigateTo(dest.navKey);
+        return true;
+    }
+    navigateTo("home");
+    return true;
+}
+
+function handleAuthStateChanged(user) {
+    const nextUid = user ? user.uid : null;
+    const prevUid = appState.currentUid;
+    appState.currentUid = nextUid;
+
+    if (nextUid) {
+        if (prevUid !== nextUid) {
+            appState.store = loadLocalStore(nextUid);
+            appState.statsRange = loadSavedStatsRange(nextUid);
+            appState.storeVersion++;
         }
-        if (typeof remote.totalSeconds === "number" && remote.totalSeconds > (s.totalSeconds || 0)) {
-            s.totalSeconds = remote.totalSeconds;
+        updateAuthUI();
+        renderHome();
+
+        const dest = consumePendingAuthDest();
+        if (dest) {
+            appState.initialDraftChecked = true;
+            runPendingAuthDest(dest);
+            return;
         }
-        if (typeof remote.dailyGoal === "number" && remote.dailyGoal > 0 && (!s.dailyGoal || s.dailyGoal === 30)) {
-            s.dailyGoal = remote.dailyGoal;
-        }
-        if (remote.dailyLog && typeof remote.dailyLog === "object") {
-            s.dailyLog = s.dailyLog || {};
-            for (const [dk, cnt] of Object.entries(remote.dailyLog)) {
-                s.dailyLog[dk] = Math.max(Number(s.dailyLog[dk]) || 0, Number(cnt) || 0);
+
+        if (!appState.initialDraftChecked) {
+            appState.initialDraftChecked = true;
+            const restoredDraft = loadActiveSessionDraft(nextUid);
+            if (restoredDraft) {
+                appState.session = restoredDraft;
+                openQuestionScreen();
+                return;
             }
         }
-        if (remote.examDate && !s.examDate) {
-            s.examDate = remote.examDate;
+
+        const loginView = document.getElementById("view-login");
+        if (loginView && loginView.classList.contains("is-active")) {
+            navigateTo("home");
+            return;
         }
-        if (remote.lastStudy && (!s.lastStudy || (remote.lastStudy.updatedAt || 0) > (s.lastStudy.updatedAt || 0))) {
-            s.lastStudy = remote.lastStudy;
-        }
+    } else {
+        appState.initialDraftChecked = true;
+        appState.store = loadLocalStore(null);
+        appState.statsRange = "30d";
+        appState.session = null;
+        appState.setup = null;
+        appState.results = null;
         appState.storeVersion++;
-        cloud.scheduleSync(s);
+        stopSessionTimer();
+        updateAuthUI();
+
+        const gatedOpen = ["view-setup", "view-question", "view-results"].some((id) => {
+            const el = document.getElementById(id);
+            return el && el.classList.contains("is-active");
+        });
+        if (gatedOpen) {
+            openLoginView();
+            return;
+        }
         renderHome();
-        if (appState.activeNav === "history") renderHistory();
-        if (appState.activeNav === "favorites") renderFavorites();
-        if (appState.activeNav === "mistakes") renderMistakes();
-        if (appState.activeNav === "stats") renderStats();
     }
+
+    if (appState.activeNav === "history") renderHistory();
+    if (appState.activeNav === "favorites") renderFavorites();
+    if (appState.activeNav === "mistakes") renderMistakes();
+    if (appState.activeNav === "stats") renderStats();
+}
+
+const cloud = createCloudBridge({
+    onUserChanged: (user) => handleAuthStateChanged(user)
 });
 
 /* ---------------- Navigation & Topbar ---------------- */
@@ -207,40 +335,94 @@ function parseRawConfigSnippet(raw) {
     };
 }
 
+function getUserFirstName(user) {
+    if (!user) return "";
+    const full = String(user.displayName || "").trim();
+    if (full) return full.split(/\s+/)[0];
+    const email = String(user.email || "").trim();
+    if (email) return email.split("@")[0];
+    return "Account";
+}
+
+function formatAuthErrorMessage(err) {
+    const code = (err && err.code) || "";
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        return "Sign-in was cancelled. Please try again.";
+    }
+    if (code === "auth/unauthorized-domain") {
+        return "This domain is not authorized in Firebase Authentication.";
+    }
+    if (code === "auth/network-request-failed") {
+        return "Network error during sign-in. Please check your connection and try again.";
+    }
+    return (err && err.message) || "Google sign-in failed. Please try again.";
+}
+
 function updateAuthUI() {
     const signInBtn = document.getElementById("topbar-signin-btn");
+    const accountChip = document.getElementById("topbar-account-chip");
+    const avatarImg = document.getElementById("topbar-user-avatar");
+    const fallbackEl = document.getElementById("topbar-user-fallback");
     const userLbl = document.getElementById("topbar-user-label");
-    const signOutBtn = document.getElementById("topbar-signout-btn");
     const authPanel = document.getElementById("auth-prompt-panel");
     const setupPanel = document.getElementById("firebase-setup-panel");
 
     if (!cloud.bridge.ready) {
-        setupPanel.style.display = "block";
-        signInBtn.style.display = "none";
-        userLbl.style.display = "none";
-        signOutBtn.style.display = "none";
-        authPanel.style.display = "none";
+        if (setupPanel) setupPanel.style.display = "block";
+        if (signInBtn) signInBtn.style.display = "none";
+        if (accountChip) accountChip.style.display = "none";
+        if (authPanel) authPanel.style.display = "none";
         return;
     }
 
-    setupPanel.style.display = "none";
-    if (cloud.bridge.user) {
-        signInBtn.style.display = "none";
-        userLbl.textContent = cloud.bridge.user.displayName || cloud.bridge.user.email || "Signed in";
-        userLbl.style.display = "inline-flex";
-        signOutBtn.style.display = "inline-flex";
-        authPanel.style.display = "none";
+    if (setupPanel) setupPanel.style.display = "none";
+    const user = cloud.bridge.user;
+    if (user) {
+        if (signInBtn) signInBtn.style.display = "none";
+        const firstName = getUserFirstName(user);
+        if (userLbl) userLbl.textContent = firstName;
+        if (fallbackEl) fallbackEl.textContent = firstName.charAt(0).toUpperCase();
+
+        if (avatarImg && fallbackEl) {
+            if (user.photoURL) {
+                avatarImg.src = user.photoURL;
+                avatarImg.alt = firstName;
+                avatarImg.style.display = "block";
+                fallbackEl.style.display = "none";
+                avatarImg.onerror = () => {
+                    avatarImg.style.display = "none";
+                    fallbackEl.style.display = "inline-flex";
+                };
+            } else {
+                avatarImg.style.display = "none";
+                fallbackEl.style.display = "inline-flex";
+            }
+        }
+        if (accountChip) accountChip.style.display = "inline-flex";
+        if (authPanel) authPanel.style.display = "none";
     } else {
-        signInBtn.style.display = "inline-flex";
-        userLbl.style.display = "none";
-        signOutBtn.style.display = "none";
-        const dismissed = sessionStorage.getItem("solvey_dismiss_auth") === "1";
-        authPanel.style.display = dismissed ? "none" : "flex";
+        if (signInBtn) signInBtn.style.display = "inline-flex";
+        if (accountChip) accountChip.style.display = "none";
+        if (authPanel) {
+            const dismissed = sessionStorage.getItem("solvey_dismiss_auth") === "1";
+            authPanel.style.display = dismissed ? "none" : "flex";
+        }
     }
 }
 
 async function handleGoogleSignIn() {
     const statusEl = document.getElementById("auth-status");
+    const loginBtn = document.getElementById("login-google-btn");
+    const loginBtnLbl = document.getElementById("login-google-btn-label");
+    const loginErr = document.getElementById("login-error-msg");
+
+    if (loginErr) {
+        loginErr.textContent = "";
+        loginErr.style.display = "none";
+    }
+    if (loginBtn) loginBtn.disabled = true;
+    if (loginBtnLbl) loginBtnLbl.textContent = "Signing in...";
+
     try {
         if (statusEl) {
             statusEl.className = "status-note";
@@ -249,10 +431,18 @@ async function handleGoogleSignIn() {
         await cloud.signInGoogle();
         if (statusEl) statusEl.textContent = "";
     } catch (err) {
+        const msg = formatAuthErrorMessage(err);
+        if (loginErr) {
+            loginErr.textContent = msg;
+            loginErr.style.display = "block";
+        }
         if (statusEl) {
             statusEl.className = "status-note is-error";
-            statusEl.textContent = (err && err.message) || "Sign-in was cancelled.";
+            statusEl.textContent = msg;
         }
+    } finally {
+        if (loginBtn) loginBtn.disabled = false;
+        if (loginBtnLbl) loginBtnLbl.textContent = "Continue with Google";
     }
 }
 
@@ -482,9 +672,12 @@ function normalizeSessionState(raw) {
 }
 
 function saveActiveSessionDraft() {
+    const uid = getCurrentUid();
+    if (!uid) return;
+    const key = `${ACTIVE_SESSION_STORAGE_KEY}_${uid}`;
     try {
         if (!appState.session) {
-            localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+            localStorage.removeItem(key);
             return;
         }
         const snap = {
@@ -492,13 +685,23 @@ function saveActiveSessionDraft() {
             savedAt: Date.now()
         };
         delete snap.strikeMode;
-        localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(snap));
+        localStorage.setItem(key, JSON.stringify(snap));
     } catch (_) {}
 }
 
-function loadActiveSessionDraft() {
+function loadActiveSessionDraft(uid = getCurrentUid()) {
+    if (!uid) return null;
     try {
-        const raw = localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+        const key = `${ACTIVE_SESSION_STORAGE_KEY}_${uid}`;
+        let raw = localStorage.getItem(key);
+        if (!raw) {
+            const legacy = localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+            if (legacy) {
+                localStorage.setItem(key, legacy);
+                localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+                raw = legacy;
+            }
+        }
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.queue) && parsed.queue.length > 0) {
@@ -508,13 +711,19 @@ function loadActiveSessionDraft() {
     return null;
 }
 
-function clearActiveSessionDraft() {
+function clearActiveSessionDraft(uid = getCurrentUid()) {
+    if (!uid) return;
     try {
-        localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+        localStorage.removeItem(`${ACTIVE_SESSION_STORAGE_KEY}_${uid}`);
     } catch (_) {}
 }
 
 function startWeakLessonsSession(singleLesson = null, weakListOverride = null) {
+    if (!requireAuthFor({
+        type: "weak_lessons",
+        modKey: singleLesson?.mod?.key || null,
+        lessonId: singleLesson?.lessonId || null
+    })) return;
     const targets = singleLesson
         ? [singleLesson]
         : (Array.isArray(weakListOverride) && weakListOverride.length ? weakListOverride : getWeakestLessons().slice(0, 6));
@@ -923,6 +1132,8 @@ function renderHome() {
 /* ---------------- SCREEN 2: SESSION SETUP ---------------- */
 
 async function openSessionSetup(mod, presetOverride = null) {
+    if (!mod) return;
+    if (!requireAuthFor({ type: "setup", modKey: mod.key, presetOverride })) return;
     await cloud.loadModuleTree(mod, appState.modulesCache, appState.cloudChecked);
     const tree = appState.modulesCache[mod.key] || {};
     const chapterKeys = Object.keys(tree).sort();
@@ -1340,6 +1551,7 @@ function orderQuestions(pool, order) {
 function startConfiguredSession(customQueue = null) {
     if (!appState.setup) return;
     const { mod, settings } = appState.setup;
+    if (!requireAuthFor({ type: "setup", modKey: mod.key, presetOverride: settings })) return;
 
     let queue;
     if (customQueue) {
@@ -1387,6 +1599,7 @@ function startConfiguredSession(customQueue = null) {
 }
 
 function resumePendingSession(pendingId) {
+    if (!requireAuthFor({ type: "resume_pending", pendingId })) return;
     const p = (appState.store.pendingSessions || []).find((x) => x.id === pendingId);
     if (!p) return;
     appState.store.pendingSessions = appState.store.pendingSessions.filter((x) => x.id !== pendingId);
@@ -1448,6 +1661,7 @@ function startSessionTimer() {
 }
 
 function openQuestionScreen() {
+    if (!requireAuthFor({ type: "resume_draft" })) return;
     setView("view-question");
     document.getElementById("qmap-drawer").classList.remove("is-open");
     renderCurrentQuestion();
@@ -2582,6 +2796,7 @@ function getShortModuleLabel(mod) {
 }
 
 function practiceSubjectMistakes(group) {
+    if (!requireAuthFor({ type: "mistakes_practice", subjectId: group?.subjectId || null })) return;
     if (!group || !group.items.length) return;
     const queue = orderQuestions(
         group.items.map((it) => ({
@@ -2736,6 +2951,7 @@ function buildMistakeQuestionCard({ qid, mod, raw }, onLiveUpdate) {
     retryBtn.addEventListener("click", resetCardToUnanswered);
 
     function handleMistakeOptionClick(chosenIdx) {
+        if (!requireAuthFor({ type: "nav", navKey: "mistakes" })) return;
         if (cardLocked) return;
         cardLocked = true;
         const isCorrect = chosenIdx === correctIdx;
@@ -3925,13 +4141,16 @@ function bindEvents() {
 
     document.getElementById("topbar-signin-btn").addEventListener("click", handleGoogleSignIn);
     document.getElementById("panel-google-btn").addEventListener("click", handleGoogleSignIn);
+    const loginGoogleBtn = document.getElementById("login-google-btn");
+    if (loginGoogleBtn) loginGoogleBtn.addEventListener("click", handleGoogleSignIn);
     document.getElementById("topbar-signout-btn").addEventListener("click", () => cloud.signOutUser());
 
     const dismissAuth = () => {
         sessionStorage.setItem("solvey_dismiss_auth", "1");
         document.getElementById("auth-prompt-panel").style.display = "none";
     };
-    document.getElementById("continue-local-btn").addEventListener("click", dismissAuth);
+    const continueLocalBtn = document.getElementById("continue-local-btn");
+    if (continueLocalBtn) continueLocalBtn.addEventListener("click", dismissAuth);
     const dismissAuthBtn = document.getElementById("dismiss-auth-btn");
     if (dismissAuthBtn) dismissAuthBtn.addEventListener("click", dismissAuth);
     document.getElementById("dismiss-cfg-btn").addEventListener("click", () => {
@@ -4372,9 +4591,12 @@ function bindEvents() {
             const nextRange = btn.dataset.srange;
             if (nextRange !== "7d" && nextRange !== "30d" && nextRange !== "all") return;
             appState.statsRange = nextRange;
-            try {
-                localStorage.setItem(STATS_RANGE_STORAGE_KEY, nextRange);
-            } catch (_) {}
+            const uid = getCurrentUid();
+            if (uid) {
+                try {
+                    localStorage.setItem(`${STATS_RANGE_STORAGE_KEY}_${uid}`, nextRange);
+                } catch (_) {}
+            }
             renderStats();
         });
     }
@@ -4424,13 +4646,7 @@ function bindEvents() {
 }
 
 bindEvents();
-const restoredDraft = loadActiveSessionDraft();
-if (restoredDraft) {
-    appState.session = restoredDraft;
-    openQuestionScreen();
-} else {
-    renderHome();
-}
+renderHome();
 cloud.init().then(() => {
     updateAuthUI();
     preloadAllModules();
